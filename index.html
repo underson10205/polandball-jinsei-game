@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ポーランドボール 王道の人生ゲーム</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='32' r='28' fill='%23dc143c' stroke='%231e293b' stroke-width='4'/><path d='M4 32 A28 28 0 0 0 60 32 Z' fill='%23fff'/><ellipse cx='22' cy='27' rx='6' ry='7.5' fill='%23fff' stroke='%231e293b' stroke-width='3'/><ellipse cx='42' cy='27' rx='6' ry='7.5' fill='%23fff' stroke='%231e293b' stroke-width='3'/></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css?v=2" />
+</head>
+<body>
+  <!-- ==================== SCREEN 1: TITLE & LOBBY ==================== -->
+  <div id="screen-lobby" class="screen active">
+    <div class="lobby-wrap">
+      <header class="box-hero">
+        <canvas id="hero-preview-canvas" width="520" height="128"></canvas>
+        <div class="box-badge">最大4人・1台でもオンラインでも遊べる王道ボードゲーム</div>
+        <h1 class="box-title">
+          <span class="title-sub">POLANDBALL</span>
+          王道の人生ゲーム
+        </h1>
+        <p class="box-desc">1〜10ルーレットを弾いてオープンカーで世界探検！<br />国家施策・相棒・仲間・拠点・株・お宝を集めて億万長者の丘を目指そう！</p>
+      </header>
+
+      <!-- Mode Selection -->
+      <section id="lobby-entry" class="wood-card">
+        <div class="name-input-row">
+          <label for="input-player-name">1Pのプレイヤー名</label>
+          <input id="input-player-name" type="text" maxlength="10" value="プレイヤー1" placeholder="例：ポーランド太郎" />
+        </div>
+        <div class="mode-grid">
+          <button id="btn-mode-solo" class="mode-tile primary">
+            <span class="m-ico">👨‍👩‍👧‍👦</span>
+            <strong>1台で遊ぶ（1〜4人）</strong>
+            <small>1人＋CPU対戦、または交代で回して遊べます</small>
+          </button>
+          <button id="btn-mode-host" class="mode-tile accent">
+            <span class="m-ico">📱</span>
+            <strong>オンライン部屋を作る</strong>
+            <small>4桁コード・QRで別端末と対戦</small>
+          </button>
+          <div class="mode-tile join-tile">
+            <span class="m-ico">🔑</span>
+            <strong>部屋に参加する</strong>
+            <div class="join-row">
+              <input id="input-room-code" type="text" inputmode="numeric" maxlength="4" placeholder="4桁コード" />
+              <button id="btn-mode-join" class="btn sm red">参加</button>
+            </div>
+          </div>
+        </div>
+        <p id="entry-status" class="status-note"></p>
+      </section>
+
+      <!-- Room Setup -->
+      <section id="lobby-room" class="hidden">
+        <div id="room-invite-bar" class="wood-card invite-bar hidden">
+          <div class="invite-info">
+            <div class="invite-label">ルーム番号</div>
+            <div id="display-room-code" class="invite-code">----</div>
+            <button id="btn-copy-invite" class="btn xs gold">🔗 招待URLコピー</button>
+          </div>
+          <div id="room-qr" class="room-qr"></div>
+          <div id="room-status-text" class="room-status-text">メンバー待機中...</div>
+        </div>
+
+        <div class="room-grid">
+          <div class="wood-card">
+            <div class="panel-head">
+              <h3>🚗 参加プレイヤー（最大4人）</h3>
+              <div class="head-btns">
+                <button id="btn-add-human" class="btn xs blue">+ プレイヤー</button>
+                <button id="btn-add-cpu" class="btn xs green">+ CPU</button>
+              </div>
+            </div>
+            <div id="lobby-slots" class="slots-list"></div>
+          </div>
+
+          <div class="wood-card">
+            <div class="panel-head">
+              <h3>🏳️ 担当する国を選ぶ</h3>
+              <span id="picker-target-label" class="picker-pill">1P選択中</span>
+            </div>
+            <div id="country-grid" class="country-grid"></div>
+          </div>
+        </div>
+
+        <div class="room-actions">
+          <button id="btn-leave-room" class="btn ghost">← もどる</button>
+          <button id="btn-start-game" class="btn lg red">🎲 ゲームスタート！</button>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- ==================== SCREEN 2: 2.5D BOARD GAME ==================== -->
+  <div id="screen-board" class="screen">
+    <header class="board-hud">
+      <div class="hud-group">
+        <span id="hud-round" class="hud-pill">Round 1</span>
+        <span id="hud-active-pill" class="hud-pill turn">1P のターン</span>
+      </div>
+      <div class="hud-group hud-tools">
+        <button id="btn-cam-follow" class="btn xs gold" title="手番の車に追従">🎯 追従</button>
+        <button id="btn-cam-overview" class="btn xs light" title="ボード全体を表示">🗺️ 全体図</button>
+        <button id="btn-zoom-in" class="btn xs light" title="拡大">➕</button>
+        <button id="btn-zoom-out" class="btn xs light" title="縮小">➖</button>
+        <button id="btn-toggle-log" class="btn xs light" title="できごと履歴">📜 履歴</button>
+        <button id="btn-open-rules" class="btn xs light" title="ルール確認">📖 ルール</button>
+        <button id="btn-mute" class="btn xs light" title="音量切替">🔊</button>
+      </div>
+    </header>
+
+    <div class="board-stage">
+      <canvas id="board-canvas"></canvas>
+
+      <!-- Collapsible Event Log Drawer -->
+      <aside id="log-drawer" class="log-drawer hidden">
+        <div class="log-drawer-head">
+          <span>📜 ボードの記録</span>
+          <button id="btn-close-log" class="btn xs light">×</button>
+        </div>
+        <div id="board-log" class="log-list"></div>
+      </aside>
+
+      <!-- Floating Turn Action Dock (Spin + Pre-spin Quick Actions) -->
+      <div id="turn-dock" class="turn-dock">
+        <div id="turn-dock-label" class="turn-dock-label">1P のターン！</div>
+        <div id="turn-dock-buttons" class="turn-dock-buttons"></div>
+      </div>
+    </div>
+
+    <!-- Bottom Tabletop Player Asset Trays -->
+    <footer id="player-trays" class="player-trays"></footer>
+  </div>
+
+  <!-- ==================== SCREEN 3: SETTLEMENT & AWARD PODIUM ==================== -->
+  <div id="screen-settlement" class="screen">
+    <div class="settlement-wrap">
+      <header class="settlement-head">
+        <div class="box-badge">👑 億万長者の丘 最終精算＆表彰式</div>
+        <h2>ゲーム終了！総資産ランキング</h2>
+        <p id="market-result-text" class="market-pill"></p>
+      </header>
+      <div id="podium-row" class="podium-row"></div>
+      <div id="awards-row" class="awards-row"></div>
+      <div class="wood-card table-card">
+        <div class="table-scroll">
+          <table id="settlement-table" class="settlement-table"></table>
+        </div>
+      </div>
+      <div class="settlement-actions">
+        <button id="btn-play-again" class="btn lg red">🔄 もう一度あそぶ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== CLOSE-UP 1-10 PLASTIC ROULETTE OVERLAY ==================== -->
+  <div id="roulette-overlay" class="overlay hidden">
+    <div class="roulette-modal">
+      <div id="roulette-title" class="roulette-title">1P のルーレット！</div>
+      <div id="roulette-hint" class="roulette-hint">円盤を指／マウスで弾くか、ボタンを押して回そう！</div>
+      <div class="roulette-wheel-wrap">
+        <canvas id="roulette-canvas" width="380" height="380"></canvas>
+        <div id="roulette-result-badge" class="roulette-result hidden">1</div>
+      </div>
+      <button id="btn-spin-wheel" class="btn lg red spin-btn">🌀 ルーレットを回す！</button>
+    </div>
+  </div>
+
+  <!-- ==================== PRINTED GAME CARD MODAL ==================== -->
+  <div id="card-modal-overlay" class="overlay hidden">
+    <div id="card-modal" class="card-modal"></div>
+  </div>
+
+  <!-- Scripts (zero-build global IIFE modules) -->
+  <script src="lib/peerjs.min.js"></script>
+  <script src="lib/qrcode.min.js"></script>
+  <script src="js/polandballRenderer.js?v=1"></script>
+  <script src="js/data.js?v=2"></script>
+  <script src="js/audio.js?v=2"></script>
+  <script src="js/network.js?v=2"></script>
+  <script src="js/roulette.js?v=2"></script>
+  <script src="js/boardRenderer.js?v=2"></script>
+  <script src="js/gameEngine.js?v=2"></script>
+  <script src="js/main.js?v=2"></script>
+</body>
+</html>
