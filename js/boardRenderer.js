@@ -1,33 +1,40 @@
-// 2.5D Classic Tabletop "Game of Life" Board Renderer (Authentic Folding Cardboard + Plastic Set Pieces + 6-Seat Cars & Polandballs)
+// 2.5D Deluxe 6-Panel Tabletop Board Renderer
+// Features: 3x2 chunked offscreen static cache, connected multi-panel folding boards,
+// 12 physical on-map Base/House plots with LIVE ownership flags & Polandballs, embedded 1-10 roulette, and 6-seat cars!
 window.PBJBoard = (() => {
   const D = () => window.PBJData;
   let canvas = null;
   let ctx = null;
-  let staticCanvas = null; // Cached tabletop + folding cardboard + terrain + roads + printed tiles
   let totalW = 0;
   let totalH = 0;
 
-  // Camera state (in world coordinates relative to staticCanvas origin)
+  // 3x2 chunked static cache (~1947x1680 per chunk, safe on all mobile GPUs!)
+  const CHUNK_COLS = 3;
+  const CHUNK_ROWS = 2;
+  let chunkW = 0;
+  let chunkH = 0;
+  let staticChunks = [];
+
   const cam = {
-    x: 1380,
-    y: 950,
-    zoom: 0.62,
-    tx: 1380,
-    ty: 950,
-    tzoom: 0.62,
+    x: 2920,
+    y: 1680,
+    zoom: 0.25,
+    tx: 2920,
+    ty: 1680,
+    tzoom: 0.25,
     mode: 'overview' // 'follow' | 'overview' | 'manual'
   };
 
-  // Visual car positions for smooth step animation
-  const carVis = {}; // playerIdx -> { x, y, angle, bounce, mood, moodUntil, shakeUntil }
+  const carVis = {};
   const particles = [];
   const floatTexts = [];
   const flyingBills = [];
   const clouds = [
-    { x: 300, y: 180, s: 1.1, speed: 9 },
-    { x: 1450, y: 120, s: 0.9, speed: 7 },
-    { x: 2150, y: 310, s: 1.2, speed: 8 },
-    { x: 980, y: 1390, s: 0.95, speed: 6 }
+    { x: 600, y: 500, s: 1.5, speed: 12 },
+    { x: 2400, y: 350, s: 1.3, speed: 9 },
+    { x: 4300, y: 780, s: 1.6, speed: 11 },
+    { x: 1600, y: 2250, s: 1.4, speed: 10 },
+    { x: 3800, y: 2400, s: 1.5, speed: 8 }
   ];
 
   let lastState = null;
@@ -45,11 +52,13 @@ window.PBJBoard = (() => {
     totalW = data.BOARD_W + data.TABLE_MARGIN_X * 2;
     totalH = data.BOARD_H + data.TABLE_MARGIN_Y * 2;
 
-    buildStaticLayer();
-    bindCameraControls();
+    if (staticChunks.length === 0) {
+      buildStaticChunks();
+      bindCameraControls();
+      window.addEventListener('resize', resize);
+    }
     resize();
     fitOverview(true);
-    window.addEventListener('resize', resize);
 
     if (!rafId) {
       lastNow = performance.now();
@@ -58,11 +67,11 @@ window.PBJBoard = (() => {
   }
 
   function resize() {
-    if (!canvas) return;
+    if (!canvas || !canvas.parentElement) return;
     const rect = canvas.parentElement.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = Math.max(320, Math.floor(rect.width));
-    const h = Math.max(240, Math.floor(rect.height));
+    const h = Math.max(200, Math.floor(rect.height));
     canvas.width = Math.floor(w * dpr);
     canvas.height = Math.floor(h * dpr);
     canvas.style.width = w + 'px';
@@ -71,11 +80,11 @@ window.PBJBoard = (() => {
   }
 
   function getOverviewZoom() {
-    if (!canvas) return 0.5;
+    if (!canvas) return 0.2;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const vw = canvas.width / dpr;
     const vh = canvas.height / dpr;
-    return Math.min(vw / (totalW - 80), vh / (totalH - 60)) * 0.98;
+    return Math.min(vw / (totalW - 60), vh / (totalH - 40)) * 0.96;
   }
 
   function fitOverview(instant = false) {
@@ -83,7 +92,7 @@ window.PBJBoard = (() => {
     const data = D();
     cam.tx = data.TABLE_MARGIN_X + data.BOARD_W / 2;
     cam.ty = data.TABLE_MARGIN_Y + data.BOARD_H / 2;
-    cam.tzoom = Math.max(0.12, Math.min(1.0, getOverviewZoom()));
+    cam.tzoom = Math.max(0.06, Math.min(1.0, getOverviewZoom()));
     if (instant) {
       cam.x = cam.tx;
       cam.y = cam.ty;
@@ -98,13 +107,11 @@ window.PBJBoard = (() => {
     const p = lastState.players[playerIdx];
     const vis = carVis[playerIdx];
     const tile = data.TILES[p.tileId] || data.TILES.start;
-    const px = (vis ? vis.x : tile.x) + data.TABLE_MARGIN_X;
-    const py = (vis ? vis.y : tile.y) + data.TABLE_MARGIN_Y;
-    cam.tx = px;
-    cam.ty = py;
+    cam.tx = (vis ? vis.x : tile.x) + data.TABLE_MARGIN_X;
+    cam.ty = (vis ? vis.y : tile.y) + data.TABLE_MARGIN_Y;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const vw = canvas ? canvas.width / dpr : 1200;
-    cam.tzoom = vw < 600 ? 0.62 : 0.88;
+    cam.tzoom = vw < 600 ? 0.56 : 0.78;
     if (instant) {
       cam.x = cam.tx;
       cam.y = cam.ty;
@@ -112,17 +119,29 @@ window.PBJBoard = (() => {
     }
   }
 
+  function focusBase(baseId) {
+    const data = D();
+    const b = data.getBaseById(baseId);
+    if (!b) return;
+    cam.mode = 'manual';
+    cam.tx = b.x + data.TABLE_MARGIN_X;
+    cam.ty = b.y + data.TABLE_MARGIN_Y;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const vw = canvas ? canvas.width / dpr : 1200;
+    cam.tzoom = vw < 600 ? 0.65 : 0.92;
+  }
+
   function focusPoint(bx, by, zoom = null) {
     const data = D();
     cam.mode = 'manual';
     cam.tx = bx + data.TABLE_MARGIN_X;
     cam.ty = by + data.TABLE_MARGIN_Y;
-    if (zoom) cam.tzoom = Math.max(0.12, Math.min(1.6, zoom));
+    if (zoom) cam.tzoom = Math.max(0.06, Math.min(1.6, zoom));
   }
 
   function zoomBy(factor) {
     cam.mode = 'manual';
-    cam.tzoom = Math.max(0.12, Math.min(1.65, cam.tzoom * factor));
+    cam.tzoom = Math.max(0.06, Math.min(1.65, cam.tzoom * factor));
   }
 
   function bindCameraControls() {
@@ -144,18 +163,16 @@ window.PBJBoard = (() => {
     canvas.addEventListener('pointermove', (e) => {
       if (!activePointers.has(e.pointerId)) return;
       activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
       if (activePointers.size === 2) {
         const pts = [...activePointers.values()];
         const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
         if (lastPinchDist > 10) {
           cam.mode = 'manual';
-          cam.tzoom = Math.max(0.26, Math.min(1.65, cam.tzoom * (dist / lastPinchDist)));
+          cam.tzoom = Math.max(0.06, Math.min(1.65, cam.tzoom * (dist / lastPinchDist)));
         }
         lastPinchDist = dist;
         return;
       }
-
       if (dragging) {
         const dx = e.clientX - dragStart.x;
         const dy = e.clientY - dragStart.y;
@@ -174,298 +191,255 @@ window.PBJBoard = (() => {
     };
     canvas.addEventListener('pointerup', endPtr);
     canvas.addEventListener('pointercancel', endPtr);
-
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.12 : 0.89;
-      zoomBy(factor);
+      zoomBy(e.deltaY < 0 ? 1.15 : 0.87);
     }, { passive: false });
   }
 
-  // ==================== STATIC OFFSCREEN BOARD CACHE ====================
-  function buildStaticLayer() {
+  // ==================== CHUNKED 3x2 STATIC BOARD CACHE ====================
+  function buildStaticChunks() {
+    chunkW = Math.ceil(totalW / CHUNK_COLS);
+    chunkH = Math.ceil(totalH / CHUNK_ROWS);
+    staticChunks = [];
+
+    for (let row = 0; row < CHUNK_ROWS; row++) {
+      for (let col = 0; col < CHUNK_COLS; col++) {
+        const off = document.createElement('canvas');
+        off.width = chunkW;
+        off.height = chunkH;
+        const c = off.getContext('2d');
+        c.save();
+        c.translate(-col * chunkW, -row * chunkH);
+        renderStaticWorld(c);
+        c.restore();
+        staticChunks.push({ canvas: off, x: col * chunkW, y: row * chunkH, w: chunkW, h: chunkH });
+      }
+    }
+  }
+
+  function renderStaticWorld(c) {
     const data = D();
-    staticCanvas = document.createElement('canvas');
-    staticCanvas.width = totalW;
-    staticCanvas.height = totalH;
-    const c = staticCanvas.getContext('2d');
     const ox = data.TABLE_MARGIN_X;
     const oy = data.TABLE_MARGIN_Y;
-    const BW = data.BOARD_W;
-    const BH = data.BOARD_H;
 
-    // 1. Warm oak wood tabletop planks
+    // 1. Warm oak wood tabletop planks across world
     const woodGrad = c.createLinearGradient(0, 0, totalW, totalH);
     woodGrad.addColorStop(0, '#7c5032');
-    woodGrad.addColorStop(0.5, '#683f24');
-    woodGrad.addColorStop(1, '#4f2f1a');
+    woodGrad.addColorStop(0.5, '#643c22');
+    woodGrad.addColorStop(1, '#4c2c18');
     c.fillStyle = woodGrad;
     c.fillRect(0, 0, totalW, totalH);
 
-    // Wood plank lines & grain streaks
-    const plankH = 148;
+    const plankH = 160;
     for (let y = 0; y < totalH; y += plankH) {
       c.fillStyle = (Math.floor(y / plankH) % 2 === 0) ? 'rgba(255,215,170,0.045)' : 'rgba(25,12,5,0.06)';
       c.fillRect(0, y, totalW, plankH);
-      c.strokeStyle = 'rgba(30, 14, 5, 0.35)';
-      c.lineWidth = 2.5;
-      c.beginPath();
-      c.moveTo(0, y);
-      c.lineTo(totalW, y);
-      c.stroke();
-      // Subtle wood grain waves
-      c.strokeStyle = 'rgba(255,220,180,0.06)';
-      c.lineWidth = 1.5;
-      for (let g = 0; g < 6; g++) {
-        const gy = y + 18 + g * 21;
-        c.beginPath();
-        c.moveTo(0, gy);
-        for (let x = 0; x <= totalW; x += 180) {
-          c.quadraticCurveTo(x + 90, gy + Math.sin(x * 0.008 + g) * 8, x + 180, gy);
-        }
-        c.stroke();
-      }
+      c.strokeStyle = 'rgba(30, 14, 5, 0.34)';
+      c.lineWidth = 3;
+      c.beginPath(); c.moveTo(0, y); c.lineTo(totalW, y); c.stroke();
     }
 
-    // Tabletop Props on margins (Toy paper money tray & card decks!)
-    drawTabletopProps(c, ox, oy, BW, BH);
+    // Tabletop props (Toy bill trays on left margin & card decks on right margin)
+    drawTabletopProps(c, ox, oy, data.BOARD_W, data.BOARD_H);
 
-    // 2. Physical Cardboard Folding Board drop shadow & thick beveled cream edge
     c.save();
-    c.shadowColor = 'rgba(10, 6, 3, 0.58)';
-    c.shadowBlur = 42;
-    c.shadowOffsetX = 14;
-    c.shadowOffsetY = 20;
-    roundRect(c, ox - 10, oy - 6, BW + 20, BH + 22, 34);
-    c.fillStyle = '#d6c8ad';
-    c.fill();
-    c.restore();
-
-    // Cardboard thickness layers (bottom lip)
-    roundRect(c, ox - 6, oy + 6, BW + 12, BH + 10, 32);
-    c.fillStyle = '#b9a88a';
-    c.fill();
-
-    // White/cream printed border bevel
-    roundRect(c, ox - 4, oy - 4, BW + 8, BH + 8, 30);
-    c.fillStyle = '#fffaf0';
-    c.fill();
-    c.strokeStyle = '#927b5c';
-    c.lineWidth = 4;
-    c.stroke();
-
-    // Clip inside printed board face
-    c.save();
-    roundRect(c, ox + 12, oy + 12, BW - 24, BH - 24, 24);
-    c.clip();
     c.translate(ox, oy);
 
-    // 3. Vibrant painted board-game terrain zones
-    const bg = c.createLinearGradient(0, 0, BW, BH);
-    bg.addColorStop(0, '#c8e9a0');
-    bg.addColorStop(0.35, '#9ed979');
-    bg.addColorStop(0.68, '#b8e07c');
-    bg.addColorStop(1, '#d6cf82');
-    c.fillStyle = bg;
-    c.fillRect(0, 0, BW, BH);
-
-    // Soft biome patches for rich classic Life board variety
-    drawBiomePatch(c, 330, 320, 420, 310, 'rgba(195, 224, 242, 0.58)'); // Alpine / Research cool meadow
-    drawBiomePatch(c, 675, 805, 390, 370, 'rgba(255, 244, 198, 0.55)'); // Spinner Square sunny cream plaza
-    drawBiomePatch(c, 1340, 560, 290, 230, 'rgba(255, 214, 224, 0.42)'); // Partner Park rose meadow
-    drawBiomePatch(c, 1730, 910, 340, 420, 'rgba(254, 232, 162, 0.52)'); // Money District golden plaza
-    drawBiomePatch(c, 2060, 1080, 420, 420, 'rgba(116, 198, 157, 0.48)'); // Expedition tropical lush island
-    drawBiomePatch(c, 1460, 195, 760, 150, 'rgba(255, 238, 173, 0.55)'); // Golden Highway sunlit ridge
-
-    // Subtle contour rings (classic illustrated map charm)
-    c.strokeStyle = 'rgba(255,255,255,0.28)';
-    c.lineWidth = 3;
-    for (let i = 0; i < 6; i++) {
-      c.beginPath();
-      c.ellipse(675, 805, 220 + i * 32, 210 + i * 28, 0, 0, Math.PI * 2);
-      c.stroke();
-    }
-
-    // 4. Sparkling Rivers & Lakes with foam outlines
-    drawRiversAndLakes(c, data);
-
-    // 5. Recessed Navy Plastic Bezel for Embedded Roulette Well
-    const rw = data.ROULETTE_WELL;
-    c.save();
-    c.fillStyle = 'rgba(15, 23, 42, 0.25)';
-    c.beginPath();
-    c.arc(rw.x + 6, rw.y + 8, rw.r + 22, 0, Math.PI * 2);
-    c.fill();
-    c.fillStyle = '#fef3c7';
-    c.beginPath();
-    c.arc(rw.x, rw.y, rw.r + 20, 0, Math.PI * 2);
-    c.fill();
-    c.strokeStyle = '#1e3a8a';
-    c.lineWidth = 8;
-    c.stroke();
-    // Recessed dark inner rim
-    c.fillStyle = '#0f172a';
-    c.beginPath();
-    c.arc(rw.x, rw.y, rw.r + 5, 0, Math.PI * 2);
-    c.fill();
-    c.restore();
-
-    // 6. Road Bed connecting all tiles smoothly
-    drawRoadConnections(c, data);
-
-    // 7. Decorative printed zone labels on board
-    for (const zl of data.ZONE_LABELS) {
+    // 2. Cardboard Connector Bridges linking the 6 panels
+    for (const cn of data.CONNECTORS) {
       c.save();
-      c.font = '900 22px "M PLUS Rounded 1c", system-ui, sans-serif';
-      c.textAlign = 'center';
-      c.textBaseline = 'middle';
-      c.lineWidth = 7;
-      c.strokeStyle = 'rgba(255, 255, 255, 0.88)';
-      c.strokeText(zl.text, zl.x, zl.y);
-      c.fillStyle = zl.color;
-      c.fillText(zl.text, zl.x, zl.y);
+      c.shadowColor = 'rgba(10, 6, 3, 0.5)';
+      c.shadowBlur = 18;
+      c.shadowOffsetY = 10;
+      roundRect(c, cn.x, cn.y, cn.w, cn.h, 16);
+      c.fillStyle = '#fef3c7';
+      c.fill();
+      c.lineWidth = 6;
+      c.strokeStyle = '#92400e';
+      c.stroke();
       c.restore();
     }
 
-    // 8. Printed 3-way route banners near Start & Split2
-    drawRouteBanner(c, 165, 1140, '🎓 先端研究', '#2563eb');
-    drawRouteBanner(c, 375, 1185, '💼 産業', '#ea580c');
-    drawRouteBanner(c, 455, 1500, '🧭 秘境開拓', '#0d9488');
-    drawRouteBanner(c, 1515, 1020, '🏙️ 安定の都', '#2563eb');
-    drawRouteBanner(c, 1730, 1300, '🎰 投資勝負', '#d97706');
-    drawRouteBanner(c, 1785, 1515, '🏝️ 秘境お宝', '#059669');
+    // 3. Draw each of the 6 Deluxe Cardboard Panels
+    for (const panel of data.PANELS) {
+      // Tabletop drop shadow
+      c.save();
+      c.shadowColor = 'rgba(10, 6, 3, 0.58)';
+      c.shadowBlur = 36;
+      c.shadowOffsetX = 10;
+      c.shadowOffsetY = 18;
+      roundRect(c, panel.x - 8, panel.y - 4, panel.w + 16, panel.h + 18, 30);
+      c.fillStyle = '#c9b898';
+      c.fill();
+      c.restore();
 
-    // 9. Printed colorful classic Game of Life Tiles!
+      // Cardboard bottom thickness lip
+      roundRect(c, panel.x - 4, panel.y + 6, panel.w + 8, panel.h + 8, 28);
+      c.fillStyle = '#ae9a78';
+      c.fill();
+
+      // Cream printed outer border
+      roundRect(c, panel.x - 2, panel.y - 2, panel.w + 4, panel.h + 4, 26);
+      c.fillStyle = '#fffaf0';
+      c.fill();
+      c.lineWidth = 4;
+      c.strokeStyle = '#8b7355';
+      c.stroke();
+
+      // Inner clipped biome face
+      c.save();
+      roundRect(c, panel.x + 12, panel.y + 12, panel.w - 24, panel.h - 24, 20);
+      c.clip();
+
+      const pg = c.createLinearGradient(panel.x, panel.y, panel.x + panel.w, panel.y + panel.h);
+      pg.addColorStop(0, panel.bg1);
+      pg.addColorStop(1, panel.bg2);
+      c.fillStyle = pg;
+      c.fillRect(panel.x, panel.y, panel.w, panel.h);
+
+      // Subtle center fold crease inside each panel
+      const midX = panel.x + panel.w / 2;
+      const cg = c.createLinearGradient(midX - 18, 0, midX + 18, 0);
+      cg.addColorStop(0, 'rgba(0,0,0,0)');
+      cg.addColorStop(0.45, 'rgba(15,23,42,0.10)');
+      cg.addColorStop(0.5, 'rgba(255,255,255,0.28)');
+      cg.addColorStop(0.55, 'rgba(15,23,42,0.12)');
+      cg.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = cg;
+      c.fillRect(midX - 18, panel.y, 36, panel.h);
+
+      // Rivers & Lakes clipped within panel!
+      drawRiversAndLakes(c, data, panel);
+
+      // Printed Area Banner Crest
+      c.save();
+      c.font = '900 22px "M PLUS Rounded 1c", system-ui, sans-serif';
+      const bw = c.measureText(panel.name).width + 32;
+      const bx = panel.x + 32;
+      const by = panel.y + 26;
+      roundRect(c, bx, by, bw, 40, 20);
+      c.fillStyle = panel.accent;
+      c.fill();
+      c.lineWidth = 4;
+      c.strokeStyle = '#ffffff';
+      c.stroke();
+      c.fillStyle = '#ffffff';
+      c.textAlign = 'left';
+      c.textBaseline = 'middle';
+      c.fillText(panel.name, bx + 16, by + 21);
+      c.restore();
+
+      c.restore(); // end panel clip
+    }
+
+    // 4. Recessed Navy Plastic Bezel for Embedded Roulette Well (Panel 1)
+    const rw = data.ROULETTE_WELL;
+    c.save();
+    c.fillStyle = 'rgba(15, 23, 42, 0.28)';
+    c.beginPath(); c.arc(rw.x + 6, rw.y + 8, rw.r + 22, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#fef3c7';
+    c.beginPath(); c.arc(rw.x, rw.y, rw.r + 20, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = '#1e3a8a'; c.lineWidth = 8; c.stroke();
+    c.fillStyle = '#0f172a';
+    c.beginPath(); c.arc(rw.x, rw.y, rw.r + 5, 0, Math.PI * 2); c.fill();
+    c.restore();
+
+    // 5. Road bed connecting all 290 tiles across panels & connectors!
+    drawRoadConnections(c, data);
+
+    // 6. Branch route banners at all THREE 3-way splits!
+    drawRouteBanner(c, 220, 2450, '🎓 先端研究', '#2563eb');
+    drawRouteBanner(c, 415, 2390, '💼 産業', '#ea580c');
+    drawRouteBanner(c, 690, 2845, '🧭 秘境開拓', '#0d9488');
+
+    drawRouteBanner(c, 3715, 2110, '🏙️ 安定の都', '#2563eb');
+    drawRouteBanner(c, 4240, 2500, '🎰 投資勝負', '#d97706');
+    drawRouteBanner(c, 4440, 2855, '🏝️ 秘境お宝', '#059669');
+
+    drawRouteBanner(c, 2900, 130, '🚀 宇宙開発', '#4f46e5');
+    drawRouteBanner(c, 2860, 815, '🎡 万博＆仲間', '#db2777');
+    drawRouteBanner(c, 2890, 1390, '🎲 大逆転', '#d97706');
+
+    // 7. Printed classic colorful Game of Life tiles!
     for (const t of data.TILE_LIST) {
       drawPrintedTile(c, t);
     }
 
-    // 10. Subtle classic center fold crease (left & right board halves!)
-    const creaseX = BW / 2;
-    const cg = c.createLinearGradient(creaseX - 24, 0, creaseX + 24, 0);
-    cg.addColorStop(0, 'rgba(0,0,0,0)');
-    cg.addColorStop(0.42, 'rgba(15, 23, 42, 0.14)');
-    cg.addColorStop(0.5, 'rgba(255, 255, 255, 0.34)');
-    cg.addColorStop(0.58, 'rgba(15, 23, 42, 0.18)');
-    cg.addColorStop(1, 'rgba(0,0,0,0)');
-    c.fillStyle = cg;
-    c.fillRect(creaseX - 24, 0, 48, BH);
-
-    // Subtle cardboard surface grain speckle
-    c.fillStyle = 'rgba(255, 255, 255, 0.035)';
-    for (let i = 0; i < 1600; i++) {
-      const gx = (i * 7919) % BW;
-      const gy = (i * 4217) % BH;
-      c.fillRect(gx, gy, 2, 2);
-    }
-
-    // Printed title crest embossed in bottom-left corner margin inside board
+    // 8. Title logo crest on Panel 1 top-left corner area
     c.save();
-    c.translate(185, 105);
-    roundRect(c, -145, -52, 290, 104, 22);
-    const tg = c.createLinearGradient(0, -52, 0, 52);
-    tg.addColorStop(0, '#ef4444');
-    tg.addColorStop(1, '#b91c1c');
-    c.fillStyle = tg;
-    c.fill();
-    c.lineWidth = 6;
-    c.strokeStyle = '#fde047';
-    c.stroke();
-    c.font = '900 22px "M PLUS Rounded 1c", system-ui, sans-serif';
-    c.textAlign = 'center';
-    c.fillStyle = '#fef08a';
-    c.fillText('POLANDBALL', 0, -14);
-    c.font = '900 32px "M PLUS Rounded 1c", system-ui, sans-serif';
-    c.strokeStyle = '#7f1d1d';
-    c.lineWidth = 5;
-    c.strokeText('人生ゲーム', 0, 24);
+    c.translate(310, 1650);
+    roundRect(c, -160, -40, 320, 74, 20);
+    const tg = c.createLinearGradient(0, -40, 0, 34);
+    tg.addColorStop(0, '#ef4444'); tg.addColorStop(1, '#991b1b');
+    c.fillStyle = tg; c.fill();
+    c.lineWidth = 5; c.strokeStyle = '#fde047'; c.stroke();
+    c.font = '900 15px "M PLUS Rounded 1c", system-ui, sans-serif';
+    c.textAlign = 'center'; c.fillStyle = '#fef08a';
+    c.fillText('POLANDBALL DELUXE EDITION', 0, -14);
+    c.font = '900 28px "M PLUS Rounded 1c", system-ui, sans-serif';
     c.fillStyle = '#ffffff';
-    c.fillText('人生ゲーム', 0, 24);
+    c.fillText('王道の人生ゲーム', 0, 16);
     c.restore();
 
-    c.restore(); // end clip
-
-    // Board glossy inner edge frame
-    roundRect(c, ox + 12, oy + 12, BW - 24, BH - 24, 24);
-    c.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-    c.lineWidth = 3;
-    c.stroke();
+    c.restore();
   }
 
   function drawTabletopProps(c, ox, oy, BW, BH) {
-    // Left tabletop: colorful toy paper bill bank tray
-    const bx = ox - 125;
-    const by = oy + 460;
+    // Left tabletop: Giant Deluxe Toy Paper Bill Tray
+    const bx = ox - 150;
+    const by = oy + 1850;
     c.save();
-    c.shadowColor = 'rgba(0,0,0,0.45)';
-    c.shadowBlur = 16;
-    c.shadowOffsetY = 8;
-    roundRect(c, bx, by, 98, 490, 14);
-    c.fillStyle = '#1e293b';
-    c.fill();
+    c.shadowColor = 'rgba(0,0,0,0.45)'; c.shadowBlur = 18; c.shadowOffsetY = 8;
+    roundRect(c, bx, by, 114, 580, 16);
+    c.fillStyle = '#1e293b'; c.fill();
     c.restore();
     const bills = [
-      { y: 18, color: '#bbf7d0', ink: '#166534', txt: '$10K' },
-      { y: 108, color: '#bae6fd', ink: '#075985', txt: '$50K' },
-      { y: 198, color: '#fecdd3', ink: '#9f1239', txt: '$100K' },
-      { y: 288, color: '#fef08a', ink: '#854d0e', txt: '$500K' },
-      { y: 378, color: '#e9d5ff', ink: '#6b21a8', txt: '手形' }
+      { y: 20, color: '#bbf7d0', ink: '#166534', txt: '$10K' },
+      { y: 128, color: '#bae6fd', ink: '#075985', txt: '$50K' },
+      { y: 236, color: '#fecdd3', ink: '#9f1239', txt: '$100K' },
+      { y: 344, color: '#fef08a', ink: '#854d0e', txt: '$500K' },
+      { y: 452, color: '#e9d5ff', ink: '#6b21a8', txt: '手形' }
     ];
     for (const b of bills) {
-      for (let stack = 3; stack >= 0; stack--) {
-        roundRect(c, bx + 10 + stack * 1.5, by + b.y + stack * 2, 76, 68, 6);
-        c.fillStyle = b.color;
-        c.fill();
-        c.strokeStyle = b.ink;
-        c.lineWidth = 1.6;
-        c.stroke();
+      for (let s = 3; s >= 0; s--) {
+        roundRect(c, bx + 12 + s * 1.5, by + b.y + s * 2, 88, 80, 8);
+        c.fillStyle = b.color; c.fill();
+        c.strokeStyle = b.ink; c.lineWidth = 2; c.stroke();
       }
-      c.font = '900 16px "M PLUS Rounded 1c", system-ui, sans-serif';
-      c.textAlign = 'center';
-      c.fillStyle = b.ink;
-      c.fillText(b.txt, bx + 48, by + b.y + 40);
+      c.font = '900 18px "M PLUS Rounded 1c", system-ui, sans-serif';
+      c.textAlign = 'center'; c.fillStyle = b.ink;
+      c.fillText(b.txt, bx + 56, by + b.y + 48);
     }
 
-    // Right tabletop: printed Policy & Treasure card decks
-    const cx = ox + BW + 28;
+    // Right tabletop: Printed card decks
+    const cx = ox + BW + 38;
     const decks = [
-      { y: oy + 260, c1: '#2563eb', c2: '#1e3a8a', label: '国家施策' },
-      { y: oy + 460, c1: '#d97706', c2: '#92400e', label: 'お宝' },
-      { y: oy + 660, c1: '#059669', c2: '#065f46', label: '株券' }
+      { y: oy + 620, c1: '#2563eb', c2: '#1e3a8a', label: '国家施策' },
+      { y: oy + 880, c1: '#d97706', c2: '#92400e', label: 'お宝' },
+      { y: oy + 1140, c1: '#059669', c2: '#065f46', label: '株券' },
+      { y: oy + 1400, c1: '#e11d48', c2: '#9f1239', label: '拠点権利' }
     ];
     for (const d of decks) {
       c.save();
-      c.shadowColor = 'rgba(0,0,0,0.45)';
-      c.shadowBlur = 14;
-      c.shadowOffsetY = 8;
+      c.shadowColor = 'rgba(0,0,0,0.45)'; c.shadowBlur = 16; c.shadowOffsetY = 8;
       for (let s = 4; s >= 0; s--) {
-        roundRect(c, cx + s * 2, d.y + s * 3, 108, 148, 12);
-        c.fillStyle = s === 0 ? d.c1 : '#f8fafc';
-        c.fill();
-        c.strokeStyle = s === 0 ? '#ffffff' : d.c2;
-        c.lineWidth = s === 0 ? 4 : 1.5;
-        c.stroke();
+        roundRect(c, cx + s * 2, d.y + s * 3, 124, 170, 14);
+        c.fillStyle = s === 0 ? d.c1 : '#f8fafc'; c.fill();
+        c.strokeStyle = s === 0 ? '#ffffff' : d.c2; c.lineWidth = s === 0 ? 4 : 1.5; c.stroke();
       }
       c.fillStyle = '#ffffff';
-      c.font = '900 17px "M PLUS Rounded 1c", system-ui, sans-serif';
+      c.font = '900 20px "M PLUS Rounded 1c", system-ui, sans-serif';
       c.textAlign = 'center';
-      c.fillText(d.label, cx + 54, d.y + 80);
+      c.fillText(d.label, cx + 62, d.y + 92);
       c.restore();
     }
   }
 
-  function drawBiomePatch(c, x, y, rx, ry, fill) {
-    c.save();
-    c.fillStyle = fill;
-    c.beginPath();
-    c.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
-    c.fill();
-    c.restore();
-  }
-
-  function drawRiversAndLakes(c, data) {
-    // Draw rivers
+  function drawRiversAndLakes(c, data, panel) {
     for (const r of data.RIVERS) {
+      const inPanel = r.points.some(([px, py]) => px >= panel.x && px <= panel.x + panel.w && py >= panel.y && py <= panel.y + panel.h);
+      if (!inPanel) continue;
       const trace = () => {
         c.beginPath();
         c.moveTo(r.points[0][0], r.points[0][1]);
@@ -477,105 +451,51 @@ window.PBJBoard = (() => {
         const last = r.points[r.points.length - 1];
         c.lineTo(last[0], last[1]);
       };
-      c.save();
-      c.lineCap = 'round';
-      c.lineJoin = 'round';
-      trace();
-      c.strokeStyle = '#fef3c7'; // Sandy bank
-      c.lineWidth = r.width + 26;
-      c.stroke();
-      trace();
-      c.strokeStyle = '#e0f2fe'; // Foam rim
-      c.lineWidth = r.width + 10;
-      c.stroke();
-      trace();
-      c.strokeStyle = '#22a6d6'; // Deep river cyan
-      c.lineWidth = r.width - 4;
-      c.stroke();
-      trace();
-      c.strokeStyle = 'rgba(255,255,255,0.28)'; // Sparkle stream center
-      c.lineWidth = 8;
-      c.setLineDash([28, 36]);
-      c.stroke();
+      c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
+      trace(); c.strokeStyle = '#fef3c7'; c.lineWidth = r.width + 24; c.stroke();
+      trace(); c.strokeStyle = '#e0f2fe'; c.lineWidth = r.width + 8; c.stroke();
+      trace(); c.strokeStyle = '#22a6d6'; c.lineWidth = r.width - 4; c.stroke();
+      trace(); c.strokeStyle = 'rgba(255,255,255,0.3)'; c.lineWidth = 8; c.setLineDash([28, 36]); c.stroke();
       c.restore();
     }
 
-    // Draw lakes
     for (const l of data.LAKES) {
+      if (l.x < panel.x || l.x > panel.x + panel.w || l.y < panel.y || l.y > panel.y + panel.h) continue;
       c.save();
-      c.translate(l.x, l.y);
-      c.rotate(l.rot || 0);
-      c.fillStyle = '#fde68a';
-      c.beginPath(); c.ellipse(0, 0, l.rx + 18, l.ry + 16, 0, 0, Math.PI * 2); c.fill();
-      c.fillStyle = '#e0f2fe';
-      c.beginPath(); c.ellipse(0, 0, l.rx + 7, l.ry + 6, 0, 0, Math.PI * 2); c.fill();
-      const lg = c.createRadialGradient(-l.rx * 0.25, -l.ry * 0.25, 10, 0, 0, Math.max(l.rx, l.ry));
-      lg.addColorStop(0, '#67e8f9');
-      lg.addColorStop(0.65, '#0ea5e9');
-      lg.addColorStop(1, '#0284c7');
-      c.fillStyle = lg;
-      c.beginPath(); c.ellipse(0, 0, l.rx, l.ry, 0, 0, Math.PI * 2); c.fill();
-      // Gentle ripple arcs
-      c.strokeStyle = 'rgba(255,255,255,0.42)';
-      c.lineWidth = 3;
-      c.beginPath(); c.arc(-20, -10, l.rx * 0.35, 0.2, 1.3); c.stroke();
-      c.beginPath(); c.arc(25, 18, l.rx * 0.28, 3.4, 4.5); c.stroke();
+      c.translate(l.x, l.y); c.rotate(l.rot || 0);
+      c.fillStyle = '#fde68a'; c.beginPath(); c.ellipse(0, 0, l.rx + 16, l.ry + 14, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#e0f2fe'; c.beginPath(); c.ellipse(0, 0, l.rx + 6, l.ry + 6, 0, 0, Math.PI * 2); c.fill();
+      const lg = c.createRadialGradient(-l.rx * 0.25, -l.ry * 0.25, 8, 0, 0, Math.max(l.rx, l.ry));
+      lg.addColorStop(0, '#67e8f9'); lg.addColorStop(0.65, '#0ea5e9'); lg.addColorStop(1, '#0284c7');
+      c.fillStyle = lg; c.beginPath(); c.ellipse(0, 0, l.rx, l.ry, 0, 0, Math.PI * 2); c.fill();
       c.restore();
     }
   }
 
   function drawRoadConnections(c, data) {
-    c.save();
-    c.lineCap = 'round';
-    c.lineJoin = 'round';
-
-    // Outer dark road border
+    c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
     for (const t of data.TILE_LIST) {
       for (const nid of t.next) {
-        const n = data.TILES[nid];
-        if (!n) continue;
-        c.strokeStyle = '#334155';
-        c.lineWidth = 68;
-        c.beginPath();
-        c.moveTo(t.x, t.y);
-        c.lineTo(n.x, n.y);
-        c.stroke();
+        const n = data.TILES[nid]; if (!n) continue;
+        c.strokeStyle = '#334155'; c.lineWidth = 62;
+        c.beginPath(); c.moveTo(t.x, t.y); c.lineTo(n.x, n.y); c.stroke();
       }
     }
-
-    // Inner bright cream road surface
     for (const t of data.TILE_LIST) {
       for (const nid of t.next) {
-        const n = data.TILES[nid];
-        if (!n) continue;
-        c.strokeStyle = '#f8f5ec';
-        c.lineWidth = 54;
-        c.beginPath();
-        c.moveTo(t.x, t.y);
-        c.lineTo(n.x, n.y);
-        c.stroke();
+        const n = data.TILES[nid]; if (!n) continue;
+        c.strokeStyle = '#f8f5ec'; c.lineWidth = 48;
+        c.beginPath(); c.moveTo(t.x, t.y); c.lineTo(n.x, n.y); c.stroke();
       }
     }
-
-    // Center dashed lane guide + directional chevrons
     for (const t of data.TILE_LIST) {
       for (const nid of t.next) {
-        const n = data.TILES[nid];
-        if (!n) continue;
-        const mx = (t.x + n.x) * 0.5;
-        const my = (t.y + n.y) * 0.5;
+        const n = data.TILES[nid]; if (!n) continue;
+        const mx = (t.x + n.x) * 0.5, my = (t.y + n.y) * 0.5;
         const ang = Math.atan2(n.y - t.y, n.x - t.x);
-        c.save();
-        c.translate(mx, my);
-        c.rotate(ang);
-        c.fillStyle = (t.next.length > 1) ? '#ef4444' : 'rgba(100, 116, 139, 0.55)';
-        c.beginPath();
-        c.moveTo(10, 0);
-        c.lineTo(-6, -8);
-        c.lineTo(-2, 0);
-        c.lineTo(-6, 8);
-        c.closePath();
-        c.fill();
+        c.save(); c.translate(mx, my); c.rotate(ang);
+        c.fillStyle = (t.next.length > 1) ? '#ef4444' : 'rgba(100,116,139,0.58)';
+        c.beginPath(); c.moveTo(10, 0); c.lineTo(-6, -7); c.lineTo(-2, 0); c.lineTo(-6, 7); c.closePath(); c.fill();
         c.restore();
       }
     }
@@ -584,17 +504,12 @@ window.PBJBoard = (() => {
 
   function drawRouteBanner(c, x, y, text, color) {
     c.save();
-    c.font = '900 15px "M PLUS Rounded 1c", system-ui, sans-serif';
-    const w = c.measureText(text).width + 20;
-    roundRect(c, x - w / 2, y - 14, w, 28, 14);
-    c.fillStyle = color;
-    c.fill();
-    c.lineWidth = 3;
-    c.strokeStyle = '#ffffff';
-    c.stroke();
-    c.fillStyle = '#ffffff';
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
+    c.font = '900 18px "M PLUS Rounded 1c", system-ui, sans-serif';
+    const w = c.measureText(text).width + 26;
+    roundRect(c, x - w / 2, y - 16, w, 32, 16);
+    c.fillStyle = color; c.fill();
+    c.lineWidth = 3.5; c.strokeStyle = '#ffffff'; c.stroke();
+    c.fillStyle = '#ffffff'; c.textAlign = 'center'; c.textBaseline = 'middle';
     c.fillText(text, x, y + 1);
     c.restore();
   }
@@ -605,8 +520,10 @@ window.PBJBoard = (() => {
     payday: { fill: '#facc15', top: '#fef08a', border: '#dc2626', text: '#7f1d1d', icon: '💰' },
     stop_policy: { fill: '#dc2626', top: '#f87171', border: '#ffffff', text: '#ffffff', icon: '📜' },
     stop_partner: { fill: '#e11d48', top: '#fb7185', border: '#ffffff', text: '#ffffff', icon: '🤝' },
-    stop_house: { fill: '#dc2626', top: '#fb7185', border: '#ffffff', text: '#ffffff', icon: '🏡' },
+    stop_house: { fill: '#dc2626', top: '#fb7185', border: '#fde047', text: '#ffffff', icon: '🏡' },
+    house_shop: { fill: '#0284c7', top: '#7dd3fc', border: '#fde047', text: '#ffffff', icon: '🏠' },
     stop_split2: { fill: '#b91c1c', top: '#f87171', border: '#fde047', text: '#ffffff', icon: '🚦' },
+    stop_split3: { fill: '#991b1b', top: '#fb7185', border: '#fde047', text: '#ffffff', icon: '🔀' },
     stop_policy_change: { fill: '#dc2626', top: '#f87171', border: '#ffffff', text: '#ffffff', icon: '🔄' },
     good: { fill: '#0ea5e9', top: '#7dd3fc', border: '#ffffff', text: '#ffffff', icon: '✨' },
     happening: { fill: '#f97316', top: '#fdba74', border: '#ffffff', text: '#ffffff', icon: '⚡' },
@@ -623,336 +540,231 @@ window.PBJBoard = (() => {
   function drawPrintedTile(c, t) {
     const st = TILE_STYLES[t.type] || TILE_STYLES.good;
     const isBig = t.type === 'start' || t.type === 'goal' || t.type.startsWith('stop_');
-    const w = isBig ? 94 : 80;
-    const h = isBig ? 66 : 56;
+    const w = isBig ? 90 : 72;
+    const h = isBig ? 64 : 52;
 
     c.save();
     c.translate(t.x, t.y);
-
-    // Subtle tile drop shadow on road
     c.fillStyle = 'rgba(15, 23, 42, 0.25)';
-    roundRect(c, -w / 2 + 2, -h / 2 + 5, w, h, 13);
-    c.fill();
+    roundRect(c, -w / 2 + 2, -h / 2 + 5, w, h, 12); c.fill();
 
-    // Base card body
     const tg = c.createLinearGradient(0, -h / 2, 0, h / 2);
-    tg.addColorStop(0, st.top);
-    tg.addColorStop(0.28, st.fill);
-    tg.addColorStop(1, st.fill);
-    roundRect(c, -w / 2, -h / 2, w, h, 13);
-    c.fillStyle = tg;
-    c.fill();
+    tg.addColorStop(0, st.top); tg.addColorStop(0.3, st.fill); tg.addColorStop(1, st.fill);
+    roundRect(c, -w / 2, -h / 2, w, h, 12);
+    c.fillStyle = tg; c.fill();
+    c.lineWidth = isBig ? 4.5 : 3; c.strokeStyle = st.border; c.stroke();
 
-    // Crisp outer border
-    c.lineWidth = isBig ? 5 : 3.5;
-    c.strokeStyle = st.border;
-    c.stroke();
-
-    // Subtle inner hairline for authentic printed cardboard tile look
-    roundRect(c, -w / 2 + 3, -h / 2 + 3, w - 6, h - 6, 10);
-    c.lineWidth = 1;
-    c.strokeStyle = 'rgba(15, 23, 42, 0.16)';
-    c.stroke();
-
-    // Payday iconic top-bottom red stripe
     if (t.type === 'payday') {
       c.fillStyle = '#dc2626';
-      roundRect(c, -w / 2 + 3, h / 2 - 14, w - 6, 11, 4);
-      c.fill();
+      roundRect(c, -w / 2 + 3, h / 2 - 13, w - 6, 10, 4); c.fill();
     }
 
-    // Icon + upright crisp Japanese text
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
-    c.font = `${isBig ? 18 : 16}px sans-serif`;
-    c.fillText(st.icon, 0, -h * 0.2);
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.font = `${isBig ? 18 : 15}px sans-serif`;
+    c.fillText(st.icon, 0, -h * 0.21);
 
-    c.font = `900 ${isBig ? 13 : 12}px "M PLUS Rounded 1c", system-ui, sans-serif`;
-    if (t.type === 'goal' || t.type === 'payday') {
-      c.fillStyle = t.type === 'payday' ? '#ffffff' : st.text;
+    c.font = `900 ${isBig ? 12.5 : 10.5}px "M PLUS Rounded 1c", system-ui, sans-serif`;
+    if (t.type === 'payday') {
+      c.fillStyle = '#7f1d1d';
       c.fillText(t.label, 0, h * 0.08);
-      if (t.type === 'payday') {
-        c.font = '900 9px "M PLUS Rounded 1c", system-ui, sans-serif';
-        c.fillStyle = '#fef08a';
-        c.fillText('PAYDAY', 0, h * 0.34);
-      } else {
-        c.font = '900 10px "M PLUS Rounded 1c", system-ui, sans-serif';
-        c.fillStyle = '#713f12';
-        c.fillText(t.sublabel, 0, h * 0.33);
-      }
-    } else {
-      c.lineWidth = 3;
-      c.strokeStyle = 'rgba(15, 23, 42, 0.48)';
-      c.strokeText(t.label, 0, h * 0.1);
+      c.font = '900 8px "M PLUS Rounded 1c", system-ui, sans-serif';
+      c.fillStyle = '#fef08a';
+      c.fillText('PAYDAY', 0, h * 0.34);
+    } else if (t.type === 'goal') {
       c.fillStyle = st.text;
-      c.fillText(t.label, 0, h * 0.1);
-
-      c.font = '800 9.5px "M PLUS Rounded 1c", system-ui, sans-serif';
+      c.fillText(t.label, 0, h * 0.08);
+      c.font = '900 9px "M PLUS Rounded 1c", system-ui, sans-serif';
+      c.fillText(t.sublabel, 0, h * 0.33);
+    } else {
+      c.lineWidth = 2.6; c.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+      c.strokeText(t.label, 0, h * 0.11);
+      c.fillStyle = st.text; c.fillText(t.label, 0, h * 0.11);
+      c.font = '800 8.5px "M PLUS Rounded 1c", system-ui, sans-serif';
       c.fillStyle = 'rgba(255,255,255,0.94)';
-      c.fillText(t.sublabel || '', 0, h * 0.34);
+      c.fillText(t.sublabel || '', 0, h * 0.35);
     }
+    c.restore();
+  }
+
+  // ==================== PHYSICAL 2.5D ON-MAP BASE PLOTS (WITH LIVE OWNERSHIP FLAGS!) ====================
+  function drawBasePlot(c, base, ownerPlayer, nowSec) {
+    const data = D();
+    const isOwned = Boolean(ownerPlayer);
+    const col = isOwned ? data.CAR_COLORS[ownerPlayer.colorIdx % data.CAR_COLORS.length] : null;
+
+    c.save();
+    c.translate(base.x, base.y);
+
+    // 1. Property Lot Pad (glowing owner border when purchased!)
+    c.save();
+    c.shadowColor = isOwned ? col.body : 'rgba(15, 23, 42, 0.25)';
+    c.shadowBlur = isOwned ? 22 : 10;
+    roundRect(c, -68, -46, 136, 94, 18);
+    c.fillStyle = isOwned ? '#fffdf5' : 'rgba(255, 255, 255, 0.85)';
+    c.fill();
+    c.lineWidth = isOwned ? 6 : 3.5;
+    c.strokeStyle = isOwned ? col.body : '#16a34a';
+    if (!isOwned) c.setLineDash([9, 6]);
+    c.stroke();
+    c.restore();
+
+    // 2. Custom miniature house silhouette + emoji emblem
+    c.save();
+    c.fillStyle = 'rgba(15,23,42,0.16)';
+    c.beginPath(); c.ellipse(-6, 10, 36, 12, 0, 0, Math.PI * 2); c.fill();
+    // Base pedestal
+    const roofCol = isOwned ? col.body : '#0284c7';
+    c.fillStyle = '#fff7ed'; c.strokeStyle = '#334155'; c.lineWidth = 2.5;
+    roundRect(c, -30, -14, 48, 28, 6); c.fill(); c.stroke();
+    c.fillStyle = roofCol;
+    c.beginPath(); c.moveTo(-36, -12); c.lineTo(-6, -34); c.lineTo(24, -12); c.closePath(); c.fill(); c.stroke();
+    c.font = '24px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(base.icon, -6, -1);
+    c.restore();
+
+    // 3. Ownership Flag + Live Polandball Standing in Yard!
+    if (isOwned) {
+      // Tall waving pennant flag in owner's car color
+      const fx = 34, fy = 12;
+      c.strokeStyle = '#334155'; c.lineWidth = 4;
+      c.beginPath(); c.moveTo(fx, fy); c.lineTo(fx, fy - 60); c.stroke();
+      const wave = Math.sin(nowSec * 5 + base.x) * 4;
+      c.fillStyle = col.body; c.strokeStyle = '#ffffff'; c.lineWidth = 2.5;
+      c.beginPath();
+      c.moveTo(fx, fy - 58);
+      c.lineTo(fx + 38, fy - 46 + wave);
+      c.lineTo(fx, fy - 33);
+      c.closePath(); c.fill(); c.stroke();
+      c.font = '900 11px "M PLUS Rounded 1c", system-ui, sans-serif';
+      c.fillStyle = '#ffffff'; c.textAlign = 'left';
+      c.fillText(`${ownerPlayer.idx + 1}P`, fx + 4, fy - 44 + wave * 0.35);
+
+      // Owner's live Polandball character proudly standing beside the house!
+      if (window.PBRenderer) {
+        window.PBRenderer.drawBall(c, 34, 4, 15, ownerPlayer.countryId, { mood: 'happy', time: nowSec });
+      }
+    }
+
+    // 4. Property Signboard (shows "売出中 $XXXK" OR "1P プレイヤー1 所有")
+    const statusText = isOwned
+      ? `🚩 ${ownerPlayer.idx + 1}P ${ownerPlayer.name} 所有`
+      : `売出中 ${data.formatMoney(base.cost).replace(',000', 'K')}`;
+    c.font = '900 13px "M PLUS Rounded 1c", system-ui, sans-serif';
+    const sw = Math.max(122, c.measureText(statusText).width + 18);
+    roundRect(c, -sw / 2, -68, sw, 26, 13);
+    c.fillStyle = isOwned ? col.body : '#16a34a'; c.fill();
+    c.lineWidth = 2.5; c.strokeStyle = '#ffffff'; c.stroke();
+    c.fillStyle = '#ffffff'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(statusText, 0, -54.5);
+
+    // 5. Base Name Tag below lot
+    c.font = '900 13px "M PLUS Rounded 1c", system-ui, sans-serif';
+    const nw = c.measureText(base.name).width + 16;
+    roundRect(c, -nw / 2, 32, nw, 24, 10);
+    c.fillStyle = 'rgba(15, 23, 42, 0.88)'; c.fill();
+    c.lineWidth = 2; c.strokeStyle = isOwned ? col.light : '#fde047'; c.stroke();
+    c.fillStyle = '#ffffff'; c.fillText(base.name, 0, 44.5);
 
     c.restore();
   }
 
-  // ==================== 2.5D MOLDED PLASTIC SET PIECES ====================
-  function drawBridges(c, data) {
-    for (const b of data.BRIDGES) {
-      c.save();
-      c.translate(b.x, b.y);
-      c.rotate(b.angle);
-      // Shadow over river
-      c.fillStyle = 'rgba(15, 23, 42, 0.32)';
-      roundRect(c, -b.w / 2 + 6, -b.h / 2 + 12, b.w, b.h, 8);
-      c.fill();
-
-      // Side railings
-      const railColor = b.style === 'gold' ? '#eab308' : '#b45309';
-      const railHi = b.style === 'gold' ? '#fef08a' : '#f59e0b';
-      for (const side of [-1, 1]) {
-        const ry = side * (b.h / 2 - 4);
-        c.fillStyle = railColor;
-        c.strokeStyle = '#78350f';
-        c.lineWidth = 2;
-        roundRect(c, -b.w / 2, ry - 6, b.w, 12, 4);
-        c.fill();
-        c.stroke();
-        // Arch pillars
-        for (let px = -b.w / 2 + 14; px <= b.w / 2 - 14; px += 34) {
-          c.fillStyle = railHi;
-          c.beginPath();
-          c.arc(px, ry, 6.5, 0, Math.PI * 2);
-          c.fill();
-          c.stroke();
-        }
-      }
-      c.restore();
-    }
-  }
-
+  // ==================== SCENIC 2.5D PROPS ====================
   function drawMountain(c, m, nowSec) {
-    c.save();
-    c.translate(m.x, m.y);
-    c.scale(m.scale, m.scale);
-
-    // Ground drop shadow
-    c.fillStyle = 'rgba(15, 23, 42, 0.24)';
-    c.beginPath();
-    c.ellipse(18, 12, 58, 28, 0, 0, Math.PI * 2);
-    c.fill();
-
-    // Faceted 2.5D plastic mountain cone (left lit, right shaded)
-    c.beginPath();
-    c.moveTo(-58, 16);
-    c.lineTo(0, -68);
-    c.lineTo(12, 22);
-    c.closePath();
-    c.fillStyle = m.color;
-    c.fill();
-
-    c.beginPath();
-    c.moveTo(0, -68);
-    c.lineTo(58, 16);
-    c.lineTo(12, 22);
-    c.closePath();
-    c.fillStyle = '#334155';
-    c.globalAlpha = 0.55;
-    c.fill();
-    c.globalAlpha = 1;
-
-    // Outline
-    c.beginPath();
-    c.moveTo(-58, 16);
-    c.lineTo(0, -68);
-    c.lineTo(58, 16);
-    c.closePath();
-    c.strokeStyle = 'rgba(15, 23, 42, 0.35)';
-    c.lineWidth = 2.5;
-    c.stroke();
-
+    c.save(); c.translate(m.x, m.y); c.scale(m.scale, m.scale);
+    c.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    c.beginPath(); c.ellipse(16, 12, 54, 24, 0, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.moveTo(-54, 14); c.lineTo(0, -64); c.lineTo(10, 20); c.closePath();
+    c.fillStyle = m.color; c.fill();
+    c.beginPath(); c.moveTo(0, -64); c.lineTo(54, 14); c.lineTo(10, 20); c.closePath();
+    c.fillStyle = 'rgba(30,41,59,0.5)'; c.fill();
     if (m.snow) {
       c.fillStyle = '#f8fafc';
-      c.beginPath();
-      c.moveTo(0, -68);
-      c.lineTo(-19, -40);
-      c.lineTo(-8, -32);
-      c.lineTo(4, -39);
-      c.lineTo(18, -38);
-      c.closePath();
-      c.fill();
+      c.beginPath(); c.moveTo(0, -64); c.lineTo(-17, -37); c.lineTo(0, -30); c.lineTo(17, -36); c.closePath(); c.fill();
     } else if (m.volcano) {
-      // Glowing lava crater!
-      c.fillStyle = '#ef4444';
-      c.beginPath();
-      c.ellipse(0, -64, 15, 7, 0, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = '#fde047';
-      c.beginPath();
-      c.ellipse(0, -64, 9, 4, 0, 0, Math.PI * 2);
-      c.fill();
-      // Gentle animated puff smoke
+      c.fillStyle = '#ef4444'; c.beginPath(); c.ellipse(0, -60, 14, 6, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#fde047'; c.beginPath(); c.ellipse(0, -60, 8, 3.5, 0, 0, Math.PI * 2); c.fill();
       for (let i = 0; i < 3; i++) {
         const ph = (nowSec * 0.45 + i * 0.33) % 1;
-        c.fillStyle = `rgba(226, 232, 240, ${(1 - ph) * 0.55})`;
-        c.beginPath();
-        c.arc(Math.sin(nowSec + i) * 10 + ph * 16, -74 - ph * 48, 8 + ph * 14, 0, Math.PI * 2);
-        c.fill();
+        c.fillStyle = `rgba(226,232,240,${(1 - ph) * 0.5})`;
+        c.beginPath(); c.arc(Math.sin(nowSec + i) * 9 + ph * 14, -70 - ph * 44, 7 + ph * 12, 0, Math.PI * 2); c.fill();
       }
     }
     c.restore();
   }
 
   function drawTree(c, tr) {
-    c.save();
-    c.translate(tr.x, tr.y);
-    c.scale(tr.s, tr.s);
-    c.fillStyle = 'rgba(15, 23, 42, 0.22)';
-    c.beginPath();
-    c.ellipse(7, 8, 16, 8, 0, 0, Math.PI * 2);
-    c.fill();
-
+    c.save(); c.translate(tr.x, tr.y); c.scale(tr.s, tr.s);
+    c.fillStyle = 'rgba(15, 23, 42, 0.2)'; c.beginPath(); c.ellipse(6, 7, 15, 7, 0, 0, Math.PI * 2); c.fill();
     if (tr.kind === 'pine') {
-      c.fillStyle = '#78350f';
-      c.fillRect(-4, -2, 8, 12);
+      c.fillStyle = '#78350f'; c.fillRect(-4, -2, 8, 12);
       for (let i = 0; i < 3; i++) {
         c.fillStyle = i === 2 ? '#22c55e' : '#15803d';
-        c.beginPath();
-        c.moveTo(-20 + i * 4, -2 - i * 11);
-        c.lineTo(0, -24 - i * 11);
-        c.lineTo(20 - i * 4, -2 - i * 11);
-        c.closePath();
-        c.fill();
-        c.strokeStyle = 'rgba(15,23,42,0.22)';
-        c.lineWidth = 1.4;
-        c.stroke();
+        c.beginPath(); c.moveTo(-19 + i * 4, -2 - i * 11); c.lineTo(0, -24 - i * 11); c.lineTo(19 - i * 4, -2 - i * 11); c.closePath(); c.fill();
       }
     } else if (tr.kind === 'palm') {
-      c.strokeStyle = '#92400e';
-      c.lineWidth = 7;
-      c.lineCap = 'round';
-      c.beginPath();
-      c.moveTo(0, 8);
-      c.quadraticCurveTo(8, -14, 2, -32);
-      c.stroke();
+      c.strokeStyle = '#92400e'; c.lineWidth = 7; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(0, 8); c.quadraticCurveTo(8, -14, 2, -30); c.stroke();
       c.fillStyle = '#16a34a';
       for (let a = 0; a < 5; a++) {
-        c.save();
-        c.translate(2, -32);
-        c.rotate((a / 5) * Math.PI * 2 + 0.3);
-        c.beginPath();
-        c.ellipse(15, 0, 17, 6, 0.2, 0, Math.PI * 2);
-        c.fill();
-        c.restore();
+        c.save(); c.translate(2, -30); c.rotate((a / 5) * Math.PI * 2 + 0.3);
+        c.beginPath(); c.ellipse(14, 0, 16, 5.5, 0.2, 0, Math.PI * 2); c.fill(); c.restore();
       }
     } else {
-      c.fillStyle = '#78350f';
-      c.fillRect(-4, -4, 8, 14);
-      const og = c.createRadialGradient(-6, -22, 4, 0, -16, 20);
-      og.addColorStop(0, '#86efac');
-      og.addColorStop(1, '#16a34a');
-      c.fillStyle = og;
-      c.beginPath();
-      c.arc(0, -18, 19, 0, Math.PI * 2);
-      c.fill();
-      c.strokeStyle = 'rgba(15,23,42,0.22)';
-      c.lineWidth = 1.5;
-      c.stroke();
+      c.fillStyle = '#78350f'; c.fillRect(-4, -4, 8, 14);
+      const og = c.createRadialGradient(-5, -20, 4, 0, -16, 19);
+      og.addColorStop(0, '#86efac'); og.addColorStop(1, '#16a34a');
+      c.fillStyle = og; c.beginPath(); c.arc(0, -17, 18, 0, Math.PI * 2); c.fill();
     }
     c.restore();
   }
 
   function drawBuilding(c, b, nowSec) {
-    c.save();
-    c.translate(b.x, b.y);
-    // Contact shadow
-    c.fillStyle = 'rgba(15, 23, 42, 0.28)';
-    c.beginPath();
-    c.ellipse(10, 16, 52, 22, 0, 0, Math.PI * 2);
-    c.fill();
-
+    c.save(); c.translate(b.x, b.y);
+    c.fillStyle = 'rgba(15, 23, 42, 0.24)'; c.beginPath(); c.ellipse(8, 14, 48, 20, 0, 0, Math.PI * 2); c.fill();
     if (b.type === 'dome') {
-      // Futuristic Research Dome
-      roundRect(c, -42, -8, 84, 28, 8);
-      c.fillStyle = '#e2e8f0'; c.fill(); c.strokeStyle = '#334155'; c.lineWidth = 2.5; c.stroke();
-      const dg = c.createRadialGradient(-14, -30, 6, 0, -10, 42);
-      dg.addColorStop(0, '#e0f2fe'); dg.addColorStop(0.55, '#38bdf8'); dg.addColorStop(1, '#0284c7');
-      c.fillStyle = dg;
-      c.beginPath(); c.arc(0, -8, 36, Math.PI, 0); c.closePath(); c.fill(); c.stroke();
-      c.fillStyle = '#fde047';
-      c.fillRect(-3, -52, 6, 12);
+      roundRect(c, -38, -8, 76, 26, 8); c.fillStyle = '#e2e8f0'; c.fill(); c.strokeStyle = '#334155'; c.lineWidth = 2.5; c.stroke();
+      c.fillStyle = '#38bdf8'; c.beginPath(); c.arc(0, -8, 32, Math.PI, 0); c.closePath(); c.fill(); c.stroke();
     } else if (b.type === 'factory') {
-      // Industry Twin Tower
       c.fillStyle = '#f97316'; c.strokeStyle = '#7c2d12'; c.lineWidth = 2.5;
-      roundRect(c, -36, -34, 40, 52, 5); c.fill(); c.stroke();
-      c.fillStyle = '#cbd5e1';
-      roundRect(c, 4, -50, 32, 68, 5); c.fill(); c.stroke();
-      c.fillStyle = '#fef08a';
-      for (let y = -26; y < 8; y += 14) { c.fillRect(-28, y, 8, 8); c.fillRect(-14, y, 8, 8); }
+      roundRect(c, -34, -32, 38, 48, 5); c.fill(); c.stroke();
+      c.fillStyle = '#cbd5e1'; roundRect(c, 4, -46, 30, 62, 5); c.fill(); c.stroke();
     } else if (b.type === 'arch') {
-      // Partner Celebration Heart Arch!
       c.strokeStyle = '#fb7185'; c.lineWidth = 14; c.lineCap = 'round';
-      c.beginPath(); c.arc(0, 10, 40, Math.PI, 0); c.stroke();
-      c.strokeStyle = '#ffffff'; c.lineWidth = 4;
-      c.beginPath(); c.arc(0, 10, 40, Math.PI, 0); c.stroke();
-      const pulse = 1 + Math.sin(nowSec * 3.5) * 0.08;
-      c.save(); c.translate(0, -34); c.scale(pulse, pulse);
-      c.font = '26px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.fillText('💛', 0, 0); c.restore();
+      c.beginPath(); c.arc(0, 8, 38, Math.PI, 0); c.stroke();
+      c.font = '24px sans-serif'; c.textAlign = 'center'; c.fillText('💛', 0, -28 + Math.sin(nowSec * 3) * 3);
     } else if (b.type === 'house_show') {
-      // Row of miniature colorful Game of Life houses
-      const colors = ['#ef4444', '#3b82f6', '#eab308'];
-      colors.forEach((col, idx) => {
-        const hx = (idx - 1) * 32;
+      ['#ef4444', '#3b82f6', '#eab308'].forEach((col, idx) => {
+        const hx = (idx - 1) * 30;
         c.fillStyle = '#fffbeb'; c.strokeStyle = '#475569'; c.lineWidth = 2;
-        c.fillRect(hx - 12, -8, 24, 24); c.strokeRect(hx - 12, -8, 24, 24);
-        c.fillStyle = col;
-        c.beginPath(); c.moveTo(hx - 16, -8); c.lineTo(hx, -24); c.lineTo(hx + 16, -8); c.closePath(); c.fill(); c.stroke();
+        c.fillRect(hx - 11, -8, 22, 22); c.strokeRect(hx - 11, -8, 22, 22);
+        c.fillStyle = col; c.beginPath(); c.moveTo(hx - 14, -8); c.lineTo(hx, -22); c.lineTo(hx + 14, -8); c.closePath(); c.fill(); c.stroke();
       });
     } else if (b.type === 'bank') {
-      // Central Stock Exchange Tower
       c.fillStyle = '#0f766e'; c.strokeStyle = '#042f2e'; c.lineWidth = 2.5;
-      roundRect(c, -30, -56, 60, 74, 6); c.fill(); c.stroke();
-      c.fillStyle = '#5eead4';
-      for (let y = -46; y < 8; y += 14) { c.fillRect(-20, y, 40, 6); }
-      c.font = '900 18px "M PLUS Rounded 1c", system-ui, sans-serif';
-      c.fillStyle = '#fef08a'; c.textAlign = 'center'; c.fillText('$', 0, -64);
+      roundRect(c, -28, -50, 56, 66, 6); c.fill(); c.stroke();
+      c.font = '900 18px "M PLUS Rounded 1c", system-ui, sans-serif'; c.fillStyle = '#fef08a'; c.textAlign = 'center'; c.fillText('$', 0, -58);
     } else if (b.type === 'temple') {
-      // Ancient Step Pyramid Temple
-      for (let tier = 0; tier < 4; tier++) {
-        const tw = 88 - tier * 18;
-        c.fillStyle = tier % 2 === 0 ? '#d97706' : '#f59e0b';
-        c.strokeStyle = '#78350f'; c.lineWidth = 2;
-        roundRect(c, -tw / 2, 4 - tier * 14, tw, 16, 3);
-        c.fill(); c.stroke();
+      for (let t = 0; t < 4; t++) {
+        const tw = 80 - t * 16;
+        c.fillStyle = t % 2 === 0 ? '#d97706' : '#f59e0b'; c.strokeStyle = '#78350f'; c.lineWidth = 2;
+        roundRect(c, -tw / 2, 4 - t * 13, tw, 15, 3); c.fill(); c.stroke();
       }
-      c.font = '20px sans-serif'; c.textAlign = 'center'; c.fillText('💎', 0, -48);
+      c.font = '20px sans-serif'; c.textAlign = 'center'; c.fillText('💎', 0, -45);
     } else if (b.type === 'palace') {
-      // Millionaire's Hill Golden Palace!
-      const glow = 0.55 + Math.sin(nowSec * 3) * 0.2;
-      const halo = c.createRadialGradient(0, -30, 8, 0, -30, 78);
-      halo.addColorStop(0, `rgba(254, 240, 138, ${glow})`);
-      halo.addColorStop(1, 'rgba(254, 240, 138, 0)');
-      c.fillStyle = halo; c.beginPath(); c.arc(0, -30, 78, 0, Math.PI * 2); c.fill();
-
-      c.fillStyle = '#fef08a'; c.strokeStyle = '#a16207'; c.lineWidth = 2.8;
-      roundRect(c, -46, -24, 92, 44, 6); c.fill(); c.stroke();
+      c.fillStyle = '#fef08a'; c.strokeStyle = '#a16207'; c.lineWidth = 3;
+      roundRect(c, -48, -22, 96, 42, 6); c.fill(); c.stroke();
       for (const tx of [-38, 0, 38]) {
         c.fillStyle = '#eab308';
-        c.beginPath(); c.moveTo(tx - 15, -24); c.lineTo(tx, tx === 0 ? -68 : -52); c.lineTo(tx + 15, -24); c.closePath();
-        c.fill(); c.stroke();
+        c.beginPath(); c.moveTo(tx - 15, -22); c.lineTo(tx, tx === 0 ? -70 : -52); c.lineTo(tx + 15, -22); c.closePath(); c.fill(); c.stroke();
       }
-      c.font = '24px sans-serif'; c.textAlign = 'center'; c.fillText('👑', 0, -78);
+      c.font = '26px sans-serif'; c.textAlign = 'center'; c.fillText('👑', 0, -82);
     }
-
-    // Miniature printed base label tag
     if (b.label) {
       c.font = '900 13px "M PLUS Rounded 1c", system-ui, sans-serif';
       const lw = c.measureText(b.label).width + 14;
       roundRect(c, -lw / 2, 20, lw, 22, 10);
-      c.fillStyle = 'rgba(255, 255, 255, 0.94)'; c.fill();
-      c.strokeStyle = '#334155'; c.lineWidth = 2; c.stroke();
-      c.fillStyle = '#0f172a'; c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.fillText(b.label, 0, 32);
+      c.fillStyle = 'rgba(255,255,255,0.95)'; c.fill(); c.strokeStyle = '#334155'; c.lineWidth = 2; c.stroke();
+      c.fillStyle = '#0f172a'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(b.label, 0, 31.5);
     }
     c.restore();
   }
@@ -969,141 +781,60 @@ window.PBJBoard = (() => {
     c.save();
     c.translate(vis.x + shakeX, vis.y - bounce * 16);
 
-    // Active turn glowing ground beacon
     if (isActive) {
       const pulse = 1 + Math.sin(nowSec * 5) * 0.1;
-      c.save();
-      c.strokeStyle = '#fef08a';
-      c.lineWidth = 5;
-      c.beginPath();
-      c.ellipse(0, 14, 54 * pulse, 28 * pulse, 0, 0, Math.PI * 2);
-      c.stroke();
-      c.restore();
+      c.strokeStyle = '#fef08a'; c.lineWidth = 5;
+      c.beginPath(); c.ellipse(0, 14, 52 * pulse, 27 * pulse, 0, 0, Math.PI * 2); c.stroke();
     }
 
-    // Contact shadow beneath plastic car
-    c.fillStyle = 'rgba(15, 23, 42, 0.35)';
-    c.beginPath();
-    c.ellipse(3, 18 + bounce * 14, 48 * (1 - bounce * 0.16), 20 * (1 - bounce * 0.16), 0, 0, Math.PI * 2);
-    c.fill();
+    c.fillStyle = 'rgba(15,23,42,0.34)';
+    c.beginPath(); c.ellipse(3, 18 + bounce * 14, 46, 19, 0, 0, Math.PI * 2); c.fill();
 
-    // Determine facing direction so car looks natural yet balls stay upright and adorable
     const flipX = Math.cos(vis.angle || 0) < -0.15 ? -1 : 1;
-
-    c.save();
-    c.scale(flipX, 1);
-
-    // 4 Glossy black rubber wheels with chrome rims
-    for (const wx of [-28, 26]) {
-      c.fillStyle = '#0f172a';
-      c.beginPath(); c.arc(wx, 14, 10.5, 0, Math.PI * 2); c.fill();
-      c.fillStyle = '#e2e8f0';
-      c.beginPath(); c.arc(wx, 14, 5, 0, Math.PI * 2); c.fill();
+    c.save(); c.scale(flipX, 1);
+    for (const wx of [-27, 25]) {
+      c.fillStyle = '#0f172a'; c.beginPath(); c.arc(wx, 14, 10, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#e2e8f0'; c.beginPath(); c.arc(wx, 14, 4.5, 0, Math.PI * 2); c.fill();
     }
+    const bg = c.createLinearGradient(0, -14, 0, 14);
+    bg.addColorStop(0, col.light); bg.addColorStop(0.4, col.body); bg.addColorStop(1, col.dark);
+    c.fillStyle = bg; c.strokeStyle = '#0f172a'; c.lineWidth = 2.6;
+    roundRect(c, -45, -6, 90, 20, 9); c.fill(); c.stroke();
+    c.fillStyle = '#1e293b'; roundRect(c, -35, -12, 60, 9, 4); c.fill();
+    c.fillStyle = 'rgba(186,230,253,0.78)'; c.strokeStyle = '#e2e8f0'; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(21, -6); c.lineTo(14, -21); c.lineTo(22, -21); c.lineTo(31, -6); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = '#fef08a'; c.beginPath(); c.ellipse(43, 1, 3.8, 4.8, 0, 0, Math.PI * 2); c.fill();
+    c.restore();
 
-    // Car lower body chassis (classic toy plastic open-top!)
-    const bodyGrad = c.createLinearGradient(0, -14, 0, 14);
-    bodyGrad.addColorStop(0, col.light);
-    bodyGrad.addColorStop(0.38, col.body);
-    bodyGrad.addColorStop(1, col.dark);
-    c.fillStyle = bodyGrad;
-    c.strokeStyle = '#0f172a';
-    c.lineWidth = 2.8;
-    roundRect(c, -46, -6, 92, 21, 9);
-    c.fill();
-    c.stroke();
-
-    // Dark interior seat cabin well
-    c.fillStyle = '#1e293b';
-    roundRect(c, -36, -12, 62, 10, 4);
-    c.fill();
-
-    // Glossy angled front windshield
-    c.fillStyle = 'rgba(186, 230, 253, 0.78)';
-    c.strokeStyle = '#e2e8f0';
-    c.lineWidth = 2.2;
-    c.beginPath();
-    c.moveTo(22, -6);
-    c.lineTo(14, -22);
-    c.lineTo(23, -22);
-    c.lineTo(32, -6);
-    c.closePath();
-    c.fill();
-    c.stroke();
-
-    // Chrome headlight & bumper
-    c.fillStyle = '#fef08a';
-    c.beginPath(); c.ellipse(44, 1, 4, 5, 0, 0, Math.PI * 2); c.fill();
-    c.fillStyle = '#e2e8f0';
-    roundRect(c, -49, 6, 8, 6, 2); c.fill();
-    roundRect(c, 41, 6, 8, 6, 2); c.fill();
-
-    c.restore(); // undo flipX so Polandballs face right side up!
-
-    // Render live Polandballs seated inside the 6-seat car!
     const PB = window.PBRenderer;
     if (PB && typeof PB.drawBall === 'function') {
-      // Driver seat (front-ish)
       const driverX = flipX > 0 ? 11 : -11;
       const partnerX = flipX > 0 ? -4 : 4;
       const rearXs = flipX > 0 ? [-18, -28, -36, -42] : [18, 28, 36, 42];
-
-      // Draw back-row Allies first (up to 4 visible seated)
       const visAllies = (player.allies || []).slice(0, 4);
       for (let i = visAllies.length - 1; i >= 0; i--) {
-        const ally = visAllies[i];
-        const ay = (i % 2 === 0) ? -14 : -19;
-        PB.drawBall(c, rearXs[i], ay, 10.5, ally.id, {
-          mood: isMoving ? 'happy' : 'normal',
-          time: nowSec + i * 0.7,
-          moving: isMoving
-        });
+        PB.drawBall(c, rearXs[i], i % 2 === 0 ? -14 : -19, 10, visAllies[i].id, { mood: isMoving ? 'happy' : 'normal', time: nowSec + i * 0.7, moving: isMoving });
       }
-      // If more than 4 allies, tiny golden +N badge
       if ((player.allies || []).length > 4) {
-        c.fillStyle = '#facc15';
-        c.strokeStyle = '#0f172a';
-        c.lineWidth = 2;
-        roundRect(c, -52, -36, 24, 15, 7);
-        c.fill(); c.stroke();
-        c.fillStyle = '#0f172a';
-        c.font = '900 10px "M PLUS Rounded 1c", system-ui, sans-serif';
-        c.textAlign = 'center';
+        c.fillStyle = '#facc15'; c.strokeStyle = '#0f172a'; c.lineWidth = 2;
+        roundRect(c, -52, -36, 24, 15, 7); c.fill(); c.stroke();
+        c.fillStyle = '#0f172a'; c.font = '900 10px "M PLUS Rounded 1c", system-ui, sans-serif'; c.textAlign = 'center';
         c.fillText(`+${player.allies.length - 4}`, -40, -25);
       }
-
-      // Partner Polandball (front passenger seat!)
       if (player.partner) {
-        PB.drawBall(c, partnerX, -19, 13, player.partner.id, {
-          mood: mood === 'hurt' ? 'hurt' : 'happy',
-          time: nowSec + 0.4,
-          moving: isMoving
-        });
+        PB.drawBall(c, partnerX, -19, 13, player.partner.id, { mood: mood === 'hurt' ? 'hurt' : 'happy', time: nowSec + 0.4, moving: isMoving });
       }
-
-      // Player's Driver Countryball (prominent front!)
-      PB.drawBall(c, driverX, -15, 16, player.countryId, {
-        mood,
-        time: nowSec,
-        moving: isMoving
-      });
+      PB.drawBall(c, driverX, -15, 16, player.countryId, { mood, time: nowSec, moving: isMoving });
     }
 
-    // Floating player name badge above car (compact tag when multiple cars share a tile)
     const tag = vis.compactTag ? `${pIdx + 1}P` : `${pIdx + 1}P ${player.name}`;
     c.font = '900 12px "M PLUS Rounded 1c", system-ui, sans-serif';
     const tw = c.measureText(tag).width + 14;
     roundRect(c, -tw / 2, -56, tw, 20, 10);
-    c.fillStyle = isActive ? '#fef08a' : 'rgba(15, 23, 42, 0.85)';
-    c.fill();
-    c.lineWidth = 2;
-    c.strokeStyle = col.body;
-    c.stroke();
+    c.fillStyle = isActive ? '#fef08a' : 'rgba(15, 23, 42, 0.86)'; c.fill();
+    c.lineWidth = 2; c.strokeStyle = col.body; c.stroke();
     c.fillStyle = isActive ? '#0f172a' : '#ffffff';
-    c.textAlign = 'center';
-    c.textBaseline = 'middle';
-    c.fillText(tag, 0, -45.5);
-
+    c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(tag, 0, -45.5);
     c.restore();
   }
 
@@ -1117,30 +848,22 @@ window.PBJBoard = (() => {
       if (!carVis[idx]) {
         carVis[idx] = { x: tile.x, y: tile.y, angle: tile.angle, bounce: 0, mood: 'normal', moodUntil: 0, shakeUntil: 0 };
       } else if (!carVis[idx].animating) {
-        carVis[idx].x = tile.x;
-        carVis[idx].y = tile.y;
-        carVis[idx].angle = tile.angle;
+        carVis[idx].x = tile.x; carVis[idx].y = tile.y; carVis[idx].angle = tile.angle;
       }
     });
   }
 
-  function animateCarHop(playerIdx, fromTileId, toTileId, durationMs = 260) {
+  function animateCarHop(playerIdx, fromTileId, toTileId, durationMs = 200) {
     const data = D();
     const fromT = data.TILES[fromTileId] || data.TILES.start;
     const toT = data.TILES[toTileId] || data.TILES.start;
-    if (!carVis[playerIdx]) {
-      carVis[playerIdx] = { x: fromT.x, y: fromT.y, angle: fromT.angle, bounce: 0, mood: 'normal', moodUntil: 0 };
-    }
+    if (!carVis[playerIdx]) carVis[playerIdx] = { x: fromT.x, y: fromT.y, angle: fromT.angle, bounce: 0, mood: 'normal', moodUntil: 0 };
     const vis = carVis[playerIdx];
     vis.animating = true;
     const ang = Math.atan2(toT.y - fromT.y, toT.x - fromT.x);
     if (Math.hypot(toT.x - fromT.x, toT.y - fromT.y) > 4) vis.angle = ang;
 
-    // Tiny puff dust particle behind car
-    particles.push({
-      x: fromT.x, y: fromT.y + 8, vx: (Math.random() - 0.5) * 30, vy: -15 - Math.random() * 15,
-      life: 0.45, maxLife: 0.45, r: 9, color: 'rgba(255,255,255,0.75)'
-    });
+    particles.push({ x: fromT.x, y: fromT.y + 8, vx: (Math.random() - 0.5) * 30, vy: -15, life: 0.4, maxLife: 0.4, r: 8, color: 'rgba(255,255,255,0.75)' });
 
     if (cam.mode === 'follow') {
       cam.tx = toT.x + data.TABLE_MARGIN_X;
@@ -1154,15 +877,8 @@ window.PBJBoard = (() => {
         vis.x = fromT.x + (toT.x - fromT.x) * t;
         vis.y = fromT.y + (toT.y - fromT.y) * t;
         vis.bounce = Math.sin(t * Math.PI);
-        if (t < 1) {
-          requestAnimationFrame(tick);
-        } else {
-          vis.x = toT.x;
-          vis.y = toT.y;
-          vis.bounce = 0;
-          vis.animating = false;
-          resolve();
-        }
+        if (t < 1) requestAnimationFrame(tick);
+        else { vis.x = toT.x; vis.y = toT.y; vis.bounce = 0; vis.animating = false; resolve(); }
       }
       requestAnimationFrame(tick);
     });
@@ -1172,67 +888,40 @@ window.PBJBoard = (() => {
     const vis = carVis[playerIdx];
     if (!vis) return;
     const nowSec = performance.now() / 1000;
-    vis.mood = mood;
-    vis.moodUntil = nowSec + 2.0;
+    vis.mood = mood; vis.moodUntil = nowSec + 2.0;
     if (mood === 'hurt') vis.shakeUntil = nowSec + 0.45;
-
-    floatTexts.push({
-      x: vis.x,
-      y: vis.y - 68,
-      vy: -42,
-      text,
-      color,
-      life: 1.5,
-      maxLife: 1.5
-    });
-
-    // Toy flying bills burst on money gain/loss
+    floatTexts.push({ x: vis.x, y: vis.y - 68, vy: -42, text, color, life: 1.5, maxLife: 1.5 });
     if (text.includes('$')) {
-      const billColor = text.startsWith('-') ? '#fecaca' : '#bbf7d0';
+      const bc = text.startsWith('-') ? '#fecaca' : '#bbf7d0';
       for (let i = 0; i < 6; i++) {
-        flyingBills.push({
-          x: vis.x,
-          y: vis.y - 25,
-          vx: (Math.random() - 0.5) * 140,
-          vy: -110 - Math.random() * 80,
-          rot: Math.random() * Math.PI,
-          vr: (Math.random() - 0.5) * 6,
-          color: billColor,
-          life: 1.1,
-          maxLife: 1.1
-        });
+        flyingBills.push({ x: vis.x, y: vis.y - 25, vx: (Math.random() - 0.5) * 140, vy: -110 - Math.random() * 80, rot: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 6, color: bc, life: 1.1, maxLife: 1.1 });
       }
     }
   }
 
-  function spawnConfetti(playerIdx, count = 26) {
+  function spawnConfetti(playerIdx, count = 24) {
     const vis = carVis[playerIdx] || { x: D().BOARD_W / 2, y: D().BOARD_H / 2 };
     const cols = ['#ef4444', '#facc15', '#22c55e', '#3b82f6', '#ec4899', '#a855f7'];
     for (let i = 0; i < count; i++) {
-      particles.push({
-        x: vis.x,
-        y: vis.y - 30,
-        vx: (Math.random() - 0.5) * 260,
-        vy: -160 - Math.random() * 140,
-        life: 1.5 + Math.random() * 0.7,
-        maxLife: 2.2,
-        r: 5 + Math.random() * 5,
-        color: cols[i % cols.length],
-        confetti: true
-      });
+      particles.push({ x: vis.x, y: vis.y - 30, vx: (Math.random() - 0.5) * 260, vy: -160 - Math.random() * 140, life: 1.5 + Math.random() * 0.6, maxLife: 2.1, r: 5 + Math.random() * 5, color: cols[i % cols.length], confetti: true });
     }
   }
 
-  // ==================== MAIN 60FPS RENDER LOOP ====================
+  function spawnConfettiAt(bx, by, count = 28) {
+    const cols = ['#ef4444', '#facc15', '#22c55e', '#3b82f6', '#ec4899', '#a855f7'];
+    for (let i = 0; i < count; i++) {
+      particles.push({ x: bx, y: by - 24, vx: (Math.random() - 0.5) * 240, vy: -150 - Math.random() * 140, life: 1.4 + Math.random() * 0.6, maxLife: 2.0, r: 5 + Math.random() * 5, color: cols[i % cols.length], confetti: true });
+    }
+  }
+
+  // ==================== 60FPS RENDER LOOP WITH VIEWPORT CHUNK CULLING ====================
   function loop(now) {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
     lastNow = now;
     const nowSec = now / 1000;
-
     if (window.PBJRoulette) window.PBJRoulette.step(now);
 
-    if (ctx && staticCanvas) {
-      // Smooth camera interpolation
+    if (ctx && staticChunks.length > 0) {
       const lerp = 1 - Math.exp(-8 * dt);
       cam.x += (cam.tx - cam.x) * lerp;
       cam.y += (cam.ty - cam.y) * lerp;
@@ -1245,66 +934,59 @@ window.PBJBoard = (() => {
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const bgWood = ctx.createLinearGradient(0, 0, vw, vh);
-      bgWood.addColorStop(0, '#6a4126');
-      bgWood.addColorStop(0.5, '#54321c');
-      bgWood.addColorStop(1, '#3e2313');
-      ctx.fillStyle = bgWood;
-      ctx.fillRect(0, 0, vw, vh);
-      // Seamless subtle oak plank lines on outer tabletop viewport
-      const vpPlank = 64;
-      for (let py = 0; py < vh; py += vpPlank) {
-        ctx.fillStyle = (Math.floor(py / vpPlank) % 2 === 0) ? 'rgba(255,215,170,0.035)' : 'rgba(20,10,4,0.05)';
-        ctx.fillRect(0, py, vw, vpPlank);
-        ctx.strokeStyle = 'rgba(25,12,5,0.28)';
-        ctx.lineWidth = 1.5;
+      bgWood.addColorStop(0, '#6a4126'); bgWood.addColorStop(0.5, '#54321c'); bgWood.addColorStop(1, '#3e2313');
+      ctx.fillStyle = bgWood; ctx.fillRect(0, 0, vw, vh);
+      for (let py = 0; py < vh; py += 64) {
+        ctx.fillStyle = (Math.floor(py / 64) % 2 === 0) ? 'rgba(255,215,170,0.035)' : 'rgba(20,10,4,0.05)';
+        ctx.fillRect(0, py, vw, 64);
+        ctx.strokeStyle = 'rgba(25,12,5,0.28)'; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(vw, py); ctx.stroke();
       }
 
-      // Apply camera transform
+      // Compute visible world rectangle for chunk culling
+      const halfW = (vw / 2) / cam.zoom;
+      const halfH = (vh / 2) / cam.zoom;
+      const visL = cam.x - halfW - 60, visR = cam.x + halfW + 60;
+      const visT = cam.y - halfH - 60, visB = cam.y + halfH + 60;
+
       ctx.translate(vw / 2, vh / 2);
       ctx.scale(cam.zoom, cam.zoom);
       ctx.translate(-cam.x, -cam.y);
 
-      // Draw cached static tabletop & folding cardboard board
-      ctx.drawImage(staticCanvas, 0, 0);
+      for (const ch of staticChunks) {
+        if (ch.x + ch.w >= visL && ch.x <= visR && ch.y + ch.h >= visT && ch.y <= visB) {
+          ctx.drawImage(ch.canvas, ch.x, ch.y);
+        }
+      }
 
-      // Translate into board coordinates
       const data = D();
       ctx.save();
       ctx.translate(data.TABLE_MARGIN_X, data.TABLE_MARGIN_Y);
 
-      // Draw embedded physical plastic roulette wheel live!
+      // Live embedded 1-10 plastic roulette wheel in Panel 1
       if (window.PBJRoulette) {
         const rw = data.ROULETTE_WELL;
-        window.PBJRoulette.drawWheel(ctx, rw.x, rw.y, rw.r, window.PBJRoulette.getAngle(), window.PBJRoulette.getFlapper(), {
-          detailed: true,
-          shadow: true
-        });
+        window.PBJRoulette.drawWheel(ctx, rw.x, rw.y, rw.r, window.PBJRoulette.getAngle(), window.PBJRoulette.getFlapper(), { detailed: true, shadow: true });
       }
 
-      // Draw tiny animated sailboat in Emerald Lake
-      const bx = 675 + Math.sin(nowSec * 0.45) * 58;
-      const by = 1215 + Math.cos(nowSec * 0.35) * 18;
-      ctx.save();
-      ctx.translate(bx, by);
-      ctx.fillStyle = '#92400e';
-      ctx.beginPath(); ctx.moveTo(-16, 0); ctx.lineTo(16, 0); ctx.lineTo(10, 8); ctx.lineTo(-10, 8); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -24); ctx.lineTo(14, -6); ctx.closePath(); ctx.fill();
-      ctx.restore();
-
-      // Z-sort scenic 2.5D props (mountains, buildings, trees) + Explorer Cars!
+      // Z-sort scenic 2.5D props + ALL 12 Base Plots + Explorer Cars
       const drawables = [];
-      for (const m of data.MOUNTAINS) drawables.push({ y: m.y + 10, fn: () => drawMountain(ctx, m, nowSec) });
-      for (const b of data.BUILDINGS) drawables.push({ y: b.y + 16, fn: () => drawBuilding(ctx, b, nowSec) });
+      for (const m of data.MOUNTAINS) drawables.push({ y: m.y + 8, fn: () => drawMountain(ctx, m, nowSec) });
+      for (const b of data.BUILDINGS) drawables.push({ y: b.y + 14, fn: () => drawBuilding(ctx, b, nowSec) });
       for (const tr of data.TREES) drawables.push({ y: tr.y + 6, fn: () => drawTree(ctx, tr) });
 
+      // All 12 physical on-map Base / House plots (LIVE ownership flags + Polandballs!)
+      const owners = lastState?.baseOwners || {};
+      for (const base of data.BASES) {
+        const ownerIdx = owners[base.id];
+        const owner = (ownerIdx !== undefined && lastState?.players) ? lastState.players[ownerIdx] : null;
+        drawables.push({ y: base.y + 20, fn: () => drawBasePlot(ctx, base, owner, nowSec) });
+      }
+
       if (lastState && lastState.players) {
-        // Compute neat lane offsets for cars sharing the same tile
         const groups = {};
         lastState.players.forEach((p, idx) => {
-          const vis = carVis[idx];
-          if (!vis) return;
+          const vis = carVis[idx]; if (!vis) return;
           const key = vis.animating ? `anim_${idx}` : p.tileId;
           if (!groups[key]) groups[key] = [];
           groups[key].push(idx);
@@ -1313,13 +995,10 @@ window.PBJBoard = (() => {
           idxs.forEach((idx, gi) => {
             const vis = carVis[idx];
             const ox = idxs.length > 1 ? ((gi % 2 === 0 ? -1 : 1) * 30) : 0;
-            const oy = idxs.length > 1 ? ((gi < 2 ? -22 : 22)) : 0;
+            const oy = idxs.length > 1 ? (gi < 2 ? -22 : 22) : 0;
             const shifted = { ...vis, x: vis.x + ox, y: vis.y + oy, compactTag: idxs.length > 1 };
             const isActive = lastState.turnIdx === idx && lastState.phase !== 'settlement';
-            drawables.push({
-              y: shifted.y + 30 + (isActive ? 2 : 0),
-              fn: () => drawExplorerCar(ctx, lastState.players[idx], idx, shifted, isActive, nowSec)
-            });
+            drawables.push({ y: shifted.y + 34 + (isActive ? 2 : 0), fn: () => drawExplorerCar(ctx, lastState.players[idx], idx, shifted, isActive, nowSec) });
           });
         });
       }
@@ -1327,85 +1006,52 @@ window.PBJBoard = (() => {
       drawables.sort((a, b) => a.y - b.y);
       for (const d of drawables) d.fn();
 
-      // Gentle drifting soft translucent clouds
+      // Gentle drifting clouds
       for (const cl of clouds) {
         cl.x += cl.speed * dt;
-        if (cl.x > data.BOARD_W + 180) cl.x = -180;
-        ctx.save();
-        ctx.translate(cl.x, cl.y);
-        ctx.scale(cl.s, cl.s);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
-        ctx.beginPath();
-        ctx.arc(-22, 0, 22, 0, Math.PI * 2);
-        ctx.arc(0, -10, 28, 0, Math.PI * 2);
-        ctx.arc(26, 2, 20, 0, Math.PI * 2);
-        ctx.fill();
+        if (cl.x > data.BOARD_W + 220) cl.x = -220;
+        ctx.save(); ctx.translate(cl.x, cl.y); ctx.scale(cl.s, cl.s);
+        ctx.fillStyle = 'rgba(255,255,255,0.22)';
+        ctx.beginPath(); ctx.arc(-22, 0, 22, 0, Math.PI * 2); ctx.arc(0, -10, 28, 0, Math.PI * 2); ctx.arc(26, 2, 20, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
       }
 
       // Particles & Confetti
       for (let i = particles.length - 1; i >= 0; i--) {
-        const pt = particles[i];
-        pt.life -= dt;
+        const pt = particles[i]; pt.life -= dt;
         if (pt.life <= 0) { particles.splice(i, 1); continue; }
-        pt.x += pt.vx * dt;
-        pt.y += pt.vy * dt;
+        pt.x += pt.vx * dt; pt.y += pt.vy * dt;
         if (pt.confetti) pt.vy += 260 * dt;
-        ctx.save();
-        ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
-        ctx.fillStyle = pt.color;
-        if (pt.confetti) {
-          ctx.translate(pt.x, pt.y);
-          ctx.rotate(pt.life * 8);
-          ctx.fillRect(-pt.r, -pt.r * 0.5, pt.r * 2, pt.r);
-        } else {
-          ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2); ctx.fill();
-        }
+        ctx.save(); ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife); ctx.fillStyle = pt.color;
+        if (pt.confetti) { ctx.translate(pt.x, pt.y); ctx.rotate(pt.life * 8); ctx.fillRect(-pt.r, -pt.r * 0.5, pt.r * 2, pt.r); }
+        else { ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2); ctx.fill(); }
         ctx.restore();
       }
 
-      // Flying toy paper bills
+      // Flying toy bills
       for (let i = flyingBills.length - 1; i >= 0; i--) {
-        const b = flyingBills[i];
-        b.life -= dt;
+        const b = flyingBills[i]; b.life -= dt;
         if (b.life <= 0) { flyingBills.splice(i, 1); continue; }
-        b.x += b.vx * dt;
-        b.y += b.vy * dt;
-        b.vy += 220 * dt;
-        b.rot += b.vr * dt;
-        ctx.save();
-        ctx.globalAlpha = Math.max(0, b.life / b.maxLife);
-        ctx.translate(b.x, b.y);
-        ctx.rotate(b.rot);
-        ctx.fillStyle = b.color;
-        ctx.strokeStyle = '#065f46';
-        ctx.lineWidth = 1.5;
-        ctx.fillRect(-14, -7, 28, 14);
-        ctx.strokeRect(-14, -7, 28, 14);
-        ctx.restore();
+        b.x += b.vx * dt; b.y += b.vy * dt; b.vy += 220 * dt; b.rot += b.vr * dt;
+        ctx.save(); ctx.globalAlpha = Math.max(0, b.life / b.maxLife);
+        ctx.translate(b.x, b.y); ctx.rotate(b.rot);
+        ctx.fillStyle = b.color; ctx.strokeStyle = '#065f46'; ctx.lineWidth = 1.5;
+        ctx.fillRect(-14, -7, 28, 14); ctx.strokeRect(-14, -7, 28, 14); ctx.restore();
       }
 
       // Floating delta text popups
       for (let i = floatTexts.length - 1; i >= 0; i--) {
-        const ft = floatTexts[i];
-        ft.life -= dt;
+        const ft = floatTexts[i]; ft.life -= dt;
         if (ft.life <= 0) { floatTexts.splice(i, 1); continue; }
-        ft.y += ft.vy * dt;
-        ft.vy *= 0.96;
-        ctx.save();
-        ctx.globalAlpha = Math.max(0, ft.life / ft.maxLife);
-        ctx.font = '900 28px "M PLUS Rounded 1c", system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.lineWidth = 6;
-        ctx.strokeStyle = '#ffffff';
-        ctx.strokeText(ft.text, ft.x, ft.y);
-        ctx.fillStyle = ft.color;
-        ctx.fillText(ft.text, ft.x, ft.y);
-        ctx.restore();
+        ft.y += ft.vy * dt; ft.vy *= 0.96;
+        ctx.save(); ctx.globalAlpha = Math.max(0, ft.life / ft.maxLife);
+        ctx.font = '900 30px "M PLUS Rounded 1c", system-ui, sans-serif';
+        ctx.textAlign = 'center'; ctx.lineWidth = 6; ctx.strokeStyle = '#ffffff';
+        ctx.strokeText(ft.text, ft.x, ft.y); ctx.fillStyle = ft.color; ctx.fillText(ft.text, ft.x, ft.y); ctx.restore();
       }
 
-      ctx.restore(); // end board translate
-      ctx.restore(); // end camera
+      ctx.restore();
+      ctx.restore();
     }
 
     rafId = requestAnimationFrame(loop);
@@ -1422,17 +1068,5 @@ window.PBJBoard = (() => {
     c.closePath();
   }
 
-  return {
-    init,
-    resize,
-    syncState,
-    animateCarHop,
-    spawnPopup,
-    spawnConfetti,
-    fitOverview,
-    focusPlayer,
-    focusPoint,
-    zoomBy,
-    getCamMode: () => cam.mode
-  };
+  return { init, resize, syncState, animateCarHop, spawnPopup, spawnConfetti, spawnConfettiAt, fitOverview, focusPlayer, focusBase, focusPoint, zoomBy, getCamMode: () => cam.mode };
 })();

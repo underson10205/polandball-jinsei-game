@@ -415,37 +415,42 @@ html, body {
   pointer-events: auto;
 }
 
-/* Bottom Tabletop Player Asset Trays */
+/* Bottom Tabletop ALWAYS-VISIBLE Complete Player Status Dashboard */
 .player-trays {
   flex-shrink: 0;
-  background: linear-gradient(180deg, #4b2b17 0%, #2b180c 100%);
+  background: linear-gradient(180deg, #4b2b17 0%, #261409 100%);
   border-top: 3px solid #927b5c;
-  padding: 7px 10px;
+  padding: 6px 8px;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 7px;
   z-index: 20;
+  max-height: 230px;
+  overflow-y: auto;
 }
 .tray-card {
-  background: linear-gradient(180deg, #fffdf7 0%, #f5ebd1 100%);
+  background: linear-gradient(180deg, #fffdf7 0%, #f4e8c9 100%);
   border: 3px solid #d6c59f;
   border-radius: 14px;
-  padding: 6px 10px;
+  padding: 6px 9px;
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 4px;
   cursor: pointer;
   transition: transform 0.12s, box-shadow 0.12s;
   min-width: 0;
 }
 .tray-card.active {
   border-color: #facc15;
-  box-shadow: 0 0 0 2px #facc15, 0 0 18px rgba(250,204,21,0.5);
-  transform: translateY(-2px);
+  box-shadow: 0 0 0 2px #facc15, 0 0 18px rgba(250,204,21,0.45);
 }
-.tray-avatar { width: 42px; height: 42px; flex-shrink: 0; }
-.tray-body { flex: 1; min-width: 0; }
-.tray-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.tray-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.tray-avatar { width: 34px; height: 34px; flex-shrink: 0; }
+.tray-head-info { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .tray-name { font-weight: 900; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tray-cash {
   font-weight: 900;
@@ -456,20 +461,122 @@ html, body {
   padding: 1px 7px;
   border-radius: 8px;
   white-space: nowrap;
+  flex-shrink: 0;
 }
-.tray-policy { font-size: 11px; color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 700; margin-top: 2px; }
-.tray-chips { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 2px; }
+.tray-policy-row {
+  background: rgba(255, 255, 255, 0.78);
+  border: 1.5px solid #e2d5b7;
+  border-radius: 8px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #1e293b;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.tray-policy-title { color: #1e3a8a; line-height: 1.25; }
+.tray-salary-tag {
+  background: #fef9c3;
+  color: #854d0e;
+  border: 1px solid #facc15;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.tray-crew {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-height: 20px;
+}
+.crew-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 5px 1px 2px;
+  border-radius: 999px;
+  background: #d1fae5;
+  color: #065f46;
+  border: 1px solid #6ee7b7;
+  white-space: nowrap;
+}
+.crew-chip.partner {
+  background: #fef08a;
+  color: #78350f;
+  border-color: #f59e0b;
+}
+.crew-chip canvas { width: 17px; height: 17px; display: block; }
+.tray-chips { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 .mini-chip {
   font-size: 10px;
   font-weight: 800;
   background: #e2e8f0;
   color: #1e293b;
-  padding: 1px 5px;
+  padding: 1px 6px;
   border-radius: 6px;
+  white-space: nowrap;
 }
-.mini-chip.note { background: #fecdd3; color: #9f1239; }
-.mini-chip.partner { background: #fde68a; color: #78350f; }
+.mini-chip.base-jump {
+  background: #dbeafe;
+  color: #1e40af;
+  border: 1px solid #93c5fd;
+  cursor: pointer;
+}
+.mini-chip.base-jump:hover { background: #bfdbfe; }
+.mini-chip.note { background: #fecdd3; color: #9f1239; border: 1px solid #fda4af; }
 .mini-chip.goal { background: #facc15; color: #422006; }
+
+/* Turn Notes list inside Event / CPU Result Modal */
+.turn-notes-box {
+  width: 100%;
+  background: #f8fafc;
+  border: 2px solid #cbd5e1;
+  border-radius: 12px;
+  padding: 8px 10px;
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: #334155;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.turn-notes-box strong { font-size: 11.5px; color: #1e3a8a; }
+
+/* Real Estate Owner Board Grid */
+.estate-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+.estate-card {
+  background: #fff;
+  border: 3px solid #cbd5e1;
+  border-radius: 14px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.estate-card.owned { background: #fffdf5; }
+.estate-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.estate-owner-pill {
+  font-size: 10.5px;
+  font-weight: 900;
+  color: #fff;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.estate-owner-pill.free { background: #16a34a; }
 
 /* ==================== OVERLAYS: ROULETTE & PRINTED CARDS ==================== */
 .overlay {
@@ -678,31 +785,29 @@ html, body {
   .hud-group {
     width: 100%;
     justify-content: center;
-    overflow-x: auto;
-    scrollbar-width: none;
-    gap: 5px;
+    flex-wrap: wrap;
+    gap: 4px;
   }
-  .hud-group::-webkit-scrollbar { display: none; }
   .hud-pill { font-size: 11px; padding: 3px 9px; }
-  .btn.xs { padding: 4px 8px; font-size: 10.5px; border-width: 2px; }
+  .btn.xs { padding: 4px 7px; font-size: 10.5px; border-width: 2px; }
   .player-trays {
     display: flex;
     overflow-x: auto;
     gap: 6px;
     padding: 6px;
     scrollbar-width: none;
+    max-height: 185px;
   }
   .player-trays::-webkit-scrollbar { display: none; }
   .tray-card {
-    flex: 1 0 155px;
+    flex: 0 0 245px;
     padding: 5px 7px;
-    gap: 6px;
+    gap: 3px;
   }
-  .tray-avatar { width: 32px; height: 32px; }
-  .tray-top { flex-direction: column; align-items: flex-start; gap: 1px; }
-  .tray-name { font-size: 11px; width: 100%; }
-  .tray-cash { font-size: 11px; padding: 0 5px; }
-  .tray-policy { font-size: 10px; }
+  .tray-avatar { width: 28px; height: 28px; }
+  .tray-name { font-size: 11px; }
+  .tray-cash { font-size: 11.5px; padding: 0 5px; }
+  .tray-policy-row { font-size: 10px; }
   .turn-dock { bottom: 6px; }
   .btn.lg { padding: 10px 20px; font-size: 15px; }
   .stock-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }

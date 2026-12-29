@@ -1,5 +1,6 @@
-// Authoritative Turn Engine for Polandball Classic Game of Life
-// Runs both in browser AND headless in Node.js (tests/verify_engine.mjs)
+// Authoritative Turn Engine — Deluxe 6-Panel Edition
+// Supports unique multi-base map ownership (12 physical plots), three 3-way splits,
+// and complete CPU/Human turn result summaries paused until user clicks Next.
 window.PBJEngine = (() => {
   const D = () => window.PBJData;
 
@@ -34,20 +35,21 @@ window.PBJEngine = (() => {
       colorIdx: cfg.colorIdx ?? idx,
       isCpu: Boolean(cfg.isCpu),
       cash: data.START_CASH,
-      notes: 0, // Promissory notes ($20k borrowed, $25k repaid)
+      notes: 0,
       policyId: null,
       policyRank: 1,
       partner: null,
       allies: [],
-      baseId: null,
-      stocks: [], // array of stock numbers (1..9)
-      treasures: [], // array of treasure objects
+      baseIds: [], // Multiple unique on-map properties owned by this player!
+      stocks: [],
+      treasures: [],
       tileId: 'start',
-      pendingNext: null, // chosen branch next tile id (when leaving start / split_2)
+      pendingNext: null,
       finished: false,
       finishOrder: 0,
       startCourse: null,
       midCourse: null,
+      lateCourse: null,
       stats: {
         paydays: 0,
         badEvents: 0,
@@ -67,9 +69,10 @@ window.PBJEngine = (() => {
       turnIdx: 0,
       phase: 'playing', // 'playing' | 'settlement'
       finishCount: 0,
+      baseOwners: {}, // baseId -> playerIdx (unique physical map ownership!)
       lastSpin: null,
       marketRoll: null,
-      marketTier: null, // 'low' | 'mid' | 'high'
+      marketTier: null,
       settlement: null,
       log: [],
       players,
@@ -83,25 +86,25 @@ window.PBJEngine = (() => {
 
   function addLog(state, text, tone = 'info', hooks = {}) {
     state.log.unshift({ round: state.round, text, tone });
-    if (state.log.length > 60) state.log.pop();
+    if (state.log.length > 100) state.log.pop();
     hooks.onLog?.(text, tone);
+  }
+
+  function getAvailableBases(state) {
+    const data = D();
+    return data.BASES.filter((b) => state.baseOwners[b.id] === undefined);
   }
 
   function adjustCash(state, player, delta, reason, hooks = {}, opts = {}) {
     const data = D();
     let finalDelta = Math.round(delta);
-
-    // Partner passive: reduce losses on bad events
     if (finalDelta < 0 && opts.isBadEvent && player.partner?.bonusType === 'loss_shield') {
       finalDelta = Math.round(finalDelta * (1 - player.partner.bonusValue));
     }
 
     player.cash += finalDelta;
-    if (finalDelta > 0) {
-      if (player.cash > player.stats.maxCash) player.stats.maxCash = player.cash;
-    }
+    if (finalDelta > 0 && player.cash > player.stats.maxCash) player.stats.maxCash = player.cash;
 
-    // Automatic Promissory Note issuance when cash drops below 0
     let issuedNotes = 0;
     if (player.cash < 0) {
       issuedNotes = Math.ceil(-player.cash / data.NOTE_VALUE);
@@ -134,7 +137,7 @@ window.PBJEngine = (() => {
     const p = state.players[playerIdx];
     const stock = data.getStockByNum(stockNum);
     if (!p || !stock) return false;
-    if (p.stocks.length >= 6) return false;
+    if (p.stocks.length >= 9) return false;
     if (p.cash < stock.cost) return false;
     adjustCash(state, p, -stock.cost, '株券購入', hooks);
     p.stocks.push(stock.num);
@@ -157,13 +160,11 @@ window.PBJEngine = (() => {
     return true;
   }
 
-  // Triggered every time a 1..10 roulette spin completes
-  function resolveSpinBonuses(state, rollerIdx, num, hooks = {}) {
+  function resolveSpinBonuses(state, rollerIdx, num, hooks = {}, turnNotes = []) {
     const data = D();
     state.lastSpin = { playerIdx: rollerIdx, num };
     const roller = state.players[rollerIdx];
 
-    // 1. Stock Dividends (for ALL players holding matching stock number!)
     for (const p of state.players) {
       const matchCount = p.stocks.filter((n) => n === num).length;
       if (matchCount > 0) {
@@ -173,11 +174,12 @@ window.PBJEngine = (() => {
         adjustCash(state, p, div, '株配当', hooks);
         p.stats.stockIncome += div;
         markFired(state, 'stock_div');
-        addLog(state, `💹 配当タイム！ #${num} ${stock.name} 保有の ${p.name} が +${data.formatMoney(div)} 獲得！`, 'good', hooks);
+        const msg = `💹 配当タイム！ #${num} ${stock.name} 保有の ${p.name} が +${data.formatMoney(div)}`;
+        addLog(state, msg, 'good', hooks);
+        turnNotes.push(msg);
       }
     }
 
-    // 2. Policy Lucky Number License Fee (another player's matching policy)
     for (const p of state.players) {
       if (p.idx === rollerIdx || !p.policyId) continue;
       const pol = data.getPolicyById(p.policyId);
@@ -186,30 +188,20 @@ window.PBJEngine = (() => {
         adjustCash(state, p, fee, '技術ライセンス料', hooks);
         p.stats.licenseIncome += fee;
         markFired(state, 'license_fee');
-        addLog(state, `🔧 ラッキーナンバー${num}！ ${p.name} の施策ライセンス料 +${data.formatMoney(fee)}（${roller.name}のルーレット連動）`, 'good', hooks);
+        const msg = `🔧 ラッキー#${num}！ ${p.name} に技術ライセンス料 +${data.formatMoney(fee)}`;
+        addLog(state, msg, 'good', hooks);
+        turnNotes.push(msg);
       }
     }
   }
 
   // CPU Choice Helpers
-  function cpuPickStartBranch(player, rng) {
-    const data = D();
-    const opts = data.START_BRANCH_OPTIONS;
-    // Balanced variety across players & games
-    return opts[Math.floor(rng() * opts.length)];
+  function cpuPickBranch(options, player, rng) {
+    return options[Math.floor(rng() * options.length)];
   }
-
-  function cpuPickMidBranch(player, rng) {
-    const data = D();
-    if (player.stocks.length >= 2 && rng() < 0.65) return data.MID_BRANCH_OPTIONS[1]; // money
-    if (player.treasures.length < 2 && rng() < 0.5) return data.MID_BRANCH_OPTIONS[2]; // expedition
-    return data.MID_BRANCH_OPTIONS[Math.floor(rng() * data.MID_BRANCH_OPTIONS.length)];
-  }
-
   function cpuPickPolicy(cards) {
     return cards.slice().sort((a, b) => b.ranks[0].salary - a.ranks[0].salary)[0];
   }
-
   function cpuPickPartner(cards, player, rng) {
     if (player.stocks.length > 0) {
       const sp = cards.find((c) => c.bonusType === 'stock_div');
@@ -217,15 +209,13 @@ window.PBJEngine = (() => {
     }
     return pick(cards, rng);
   }
-
   function cpuPickHouse(cards, player) {
     const discount = player.partner?.bonusType === 'base_discount' ? player.partner.bonusValue : 0;
     const affordable = cards.filter((b) => (b.cost - discount) <= player.cash + 40000);
-    if (affordable.length === 0) return null; // skip
+    if (affordable.length === 0) return null;
     return affordable.sort((a, b) => b.cost - a.cost)[0];
   }
 
-  // Build available policy cards for draft
   function drawPolicyCards(course, excludeId, rng, count = 3) {
     const data = D();
     let pool = data.POLICIES.filter((p) => p.id !== excludeId);
@@ -236,7 +226,6 @@ window.PBJEngine = (() => {
     return shuffle(pool, rng).slice(0, count);
   }
 
-  // Draw random allies (prefer allies not already in player's car)
   function recruitAllies(state, player, count, rng, hooks = {}) {
     const data = D();
     const owned = new Set(player.allies.map((a) => a.id));
@@ -258,7 +247,6 @@ window.PBJEngine = (() => {
   function upgradePolicy(state, player, hooks = {}) {
     const data = D();
     if (!player.policyId) {
-      // Safety fallback if reached before choosing policy
       const fallback = data.POLICIES[0];
       player.policyId = fallback.id;
       player.policyRank = 1;
@@ -272,96 +260,85 @@ window.PBJEngine = (() => {
       hooks.onConfetti?.(player.idx, 18);
       addLog(state, `⬆️ ${player.name} の国家施策が「${info.title}」(R${player.policyRank}) に昇格！給料 ${data.formatMoney(info.salary)}`, 'good', hooks);
       return { upgraded: true, info };
-    } else {
-      // Already maxed -> Innovation bonus!
-      adjustCash(state, player, 50000, '最高ランク革新ボーナス', hooks);
-      addLog(state, `🏆 ${player.name} は最高ランクR3達成済み！革新ボーナス +$50,000！`, 'good', hooks);
-      return { upgraded: false, bonus: 50000 };
     }
+    adjustCash(state, player, 50000, '最高ランク革新ボーナス', hooks);
+    addLog(state, `🏆 ${player.name} は最高ランクR3達成済み！革新ボーナス +$50,000！`, 'good', hooks);
+    return { upgraded: false, bonus: 50000 };
   }
 
-  // Advance turn to next player (or run final settlement if all players finished)
-  function advanceTurn(state, hooks = {}) {
-    const total = state.players.length;
+  function advanceTurn(state) {
     if (state.players.every((p) => p.finished)) {
       state.phase = 'settlement';
       return { allFinished: true };
     }
-    state.turnIdx = (state.turnIdx + 1) % total;
+    state.turnIdx = (state.turnIdx + 1) % state.players.length;
     if (state.turnIdx === 0) state.round += 1;
     return { allFinished: false };
   }
 
-  // Execute a full turn asynchronously via hooks (supports both browser UI modals & instant headless CPU runs!)
   async function runTurn(state, hooks = {}, rng = Math.random) {
     const data = D();
     const p = state.players[state.turnIdx];
     if (!p) return;
 
-    // Finished players receive waiting bonus and skip movement
+    const turnNotes = [];
+
     if (p.finished) {
       adjustCash(state, p, data.WAITING_BONUS, 'ゴール待機ボーナス', hooks);
       addLog(state, `👑 ${p.name} はゴール済みのため待機ボーナス +${data.formatMoney(data.WAITING_BONUS)}`, 'info', hooks);
       hooks.onStateChange?.(state);
-      advanceTurn(state, hooks);
+      advanceTurn(state);
       return;
     }
 
-    // 1. Pre-turn CPU actions (smart stock buying & note repayment)
+    // Pre-turn CPU actions
     if (p.isCpu) {
       if (p.notes > 0 && p.cash >= 65000) {
-        repayNote(state, p.idx, hooks);
+        if (repayNote(state, p.idx, hooks)) turnNotes.push(`💳 約束手形を1枚返済 (-${data.formatMoney(data.NOTE_REPAY)})`);
       }
-      if (p.stocks.length < 3 && p.cash >= 110000 && rng() < 0.45) {
+      if (p.stocks.length < 5 && p.cash >= 130000 && rng() < 0.45) {
         const sNum = 1 + Math.floor(rng() * 9);
-        buyStock(state, p.idx, sNum, hooks);
+        if (buyStock(state, p.idx, sNum, hooks)) turnNotes.push(`📈 #${sNum} 株券を購入 (-$50,000)`);
       }
     }
 
-    // 2. If at START, choose 3-way branch BEFORE spinning!
+    // START 3-way branch selection
     if (p.tileId === 'start' && !p.pendingNext) {
       let chosen;
-      if (p.isCpu) {
-        chosen = cpuPickStartBranch(p, rng);
-      } else if (hooks.askBranchChoice) {
+      if (p.isCpu) chosen = cpuPickBranch(data.START_BRANCH_OPTIONS, p, rng);
+      else if (hooks.askBranchChoice) {
         chosen = await hooks.askBranchChoice(p, data.START_BRANCH_OPTIONS, 'スタート！3ルートから選択しよう', '選んだコースによって国家施策やイベントが大きく変わります');
-      } else {
-        chosen = data.START_BRANCH_OPTIONS[0];
-      }
+      } else chosen = data.START_BRANCH_OPTIONS[0];
+
       p.startCourse = chosen.id;
       p.pendingNext = chosen.nextTileId;
       markFired(state, `start_${chosen.id}`);
-
       if (chosen.id === 'research') {
         adjustCash(state, p, -data.RESEARCH_TUITION, '先端研究費', hooks);
-        addLog(state, `🎓 ${p.name} が「先端研究コース」を選択！（研究費 -${data.formatMoney(data.RESEARCH_TUITION)}）`, 'info', hooks);
-      } else if (chosen.id === 'industry') {
-        addLog(state, `💼 ${p.name} が「即戦力・産業コース」を選択！`, 'info', hooks);
+        turnNotes.push(`🎓 先端研究コースを選択（研究費 -${data.formatMoney(data.RESEARCH_TUITION)}）`);
       } else {
-        addLog(state, `🧭 ${p.name} が「秘境開拓コース」を選択！`, 'info', hooks);
+        turnNotes.push(`${chosen.icon} ${chosen.title} を選択！`);
       }
+      addLog(state, `${chosen.icon} ${p.name} が「${chosen.title}」を選択！`, 'info', hooks);
       hooks.onStateChange?.(state);
     }
 
-    // 3. Spin 1..10 Roulette (with pre-spin human option handled inside hooks.askSpin)
+    // 1..10 Roulette Spin
     const targetNum = 1 + Math.floor(rng() * 10);
     const spinParams = {
       targetNum,
       extraSpins: 4 + Math.floor(rng() * 3),
       stopOffset: 0.25 + rng() * 0.5,
-      duration: p.isCpu ? 1650 : 2850
+      duration: p.isCpu ? 1300 : 2500
     };
-    if (hooks.onSpin) {
-      await hooks.onSpin(p, spinParams);
-    }
+    if (hooks.onSpin) await hooks.onSpin(p, spinParams);
     const steps = spinParams.targetNum;
     addLog(state, `🎡 ${p.name} のルーレット：${steps}！`, 'info', hooks);
-    resolveSpinBonuses(state, p.idx, steps, hooks);
+    resolveSpinBonuses(state, p.idx, steps, hooks, turnNotes);
     hooks.onStateChange?.(state);
 
-    // 4. Step-by-step movement along board graph
+    // Step-by-step movement
     let remaining = steps;
-    let landedStop = false;
     while (remaining > 0) {
       const curTile = data.TILES[p.tileId];
       if (!curTile || !curTile.next || curTile.next.length === 0) break;
@@ -378,12 +355,9 @@ window.PBJEngine = (() => {
       p.tileId = nextId;
       remaining -= 1;
 
-      if (hooks.onStep) {
-        await hooks.onStep(p.idx, prevId, nextId, remaining);
-      }
+      if (hooks.onStep) await hooks.onStep(p.idx, prevId, nextId, remaining);
 
       const t = data.TILES[nextId];
-      // Check Payday (passing vs exact landing!)
       if (t.type === 'payday') {
         const baseSal = getCurrentSalary(p);
         const exact = remaining === 0;
@@ -391,35 +365,39 @@ window.PBJEngine = (() => {
         p.stats.paydays += 1;
         adjustCash(state, p, amt, exact ? '給料日ジャスト!' : '給料日', hooks);
         markFired(state, exact ? 'payday_exact' : 'payday_pass');
-        addLog(
-          state,
-          exact
-            ? `💰 ${p.name} が給料日にぴったり停止！ジャストボーナス +${data.formatMoney(amt)}（1.5倍）`
-            : `💰 ${p.name} が給料日を通過！+${data.formatMoney(amt)}`,
-          'good',
-          hooks
-        );
+        const msg = exact
+          ? `💰 給料日ぴったり停止！ジャスト1.5倍 +${data.formatMoney(amt)}`
+          : `💰 給料日通過！ +${data.formatMoney(amt)}`;
+        addLog(state, `${p.name}：${msg}`, 'good', hooks);
+        turnNotes.push(msg);
         hooks.onPaydayFx?.(p, amt, exact);
       }
 
-      // Check mandatory STOP tiles or GOAL
       if (t.type === 'goal' || t.type.startsWith('stop_')) {
-        landedStop = true;
         remaining = 0;
         break;
       }
     }
 
-    // 5. Resolve landed tile
     const finalTile = data.TILES[p.tileId];
-    await resolveTile(state, p, finalTile, landedStop, hooks, rng);
+    await resolveTile(state, p, finalTile, hooks, rng, turnNotes, steps);
     hooks.onStateChange?.(state);
-
-    // 6. Advance to next player
-    advanceTurn(state, hooks);
+    advanceTurn(state);
   }
 
-  async function resolveTile(state, p, tile, landedStop, hooks, rng) {
+  // Always show a clear pauseable result modal (for BOTH Human & CPU when hooks.showEvent is present!)
+  async function presentResult(hooks, p, ev, turnNotes, spinNum) {
+    if (!hooks.showEvent) return;
+    await hooks.showEvent(p, {
+      ...ev,
+      isCpu: p.isCpu,
+      playerName: p.name,
+      spinNum,
+      turnNotes
+    });
+  }
+
+  async function resolveTile(state, p, tile, hooks, rng, turnNotes = [], spinNum = null) {
     const data = D();
     if (!tile) return;
 
@@ -435,8 +413,19 @@ window.PBJEngine = (() => {
         p.policyRank = 1;
         markFired(state, 'policy_chosen');
         const info = data.getPolicyRankData(chosen.id, 1);
-        hooks.onConfetti?.(p.idx, 14);
+        hooks.onConfetti?.(p.idx, 16);
         addLog(state, `📜 ${p.name} が国家施策「${info.icon} ${info.title}」を採用！（給料 ${data.formatMoney(info.salary)} / ラッキー#${info.luckyNum}）`, 'good', hooks);
+        if (p.isCpu) {
+          await presentResult(hooks, p, {
+            badge: '国家施策決定！',
+            title: `${info.icon} ${info.title}`,
+            text: `給料 ${data.formatMoney(info.salary)} ／ ラッキーナンバー #${info.luckyNum}\n${info.desc}`,
+            delta: 0,
+            countryId: p.countryId,
+            mood: 'happy',
+            tone: 'good'
+          }, turnNotes, spinNum);
+        }
         break;
       }
 
@@ -450,7 +439,6 @@ window.PBJEngine = (() => {
         p.partner = chosen;
         markFired(state, 'partner');
 
-        // Celebration gift from all other players (or Bank in solo)!
         let giftTotal = 0;
         if (state.players.length <= 1) {
           giftTotal = data.PARTNER_GIFT_SOLO;
@@ -465,51 +453,100 @@ window.PBJEngine = (() => {
         }
         hooks.onConfetti?.(p.idx, 30);
         addLog(state, `🤝 ${p.name} の相棒に「${chosen.name}（${chosen.title}）」が就任！結成お祝い金 +${data.formatMoney(giftTotal)}！`, 'good', hooks);
-        if (!p.isCpu && hooks.showEvent) {
-          await hooks.showEvent(p, {
-            badge: '相棒結成！',
-            title: `${chosen.name} が助手席に乗車！`,
-            text: `${chosen.passiveText}\nみんなから結成お祝い金 ${data.formatMoney(giftTotal)} を受け取った！`,
-            delta: giftTotal,
-            countryId: chosen.id,
-            mood: 'happy',
-            tone: 'partner'
-          });
-        }
+        await presentResult(hooks, p, {
+          badge: '相棒結成！',
+          title: `${chosen.name} が助手席に乗車！`,
+          text: `${chosen.passiveText}\nみんなから結成お祝い金 ${data.formatMoney(giftTotal)} を受け取った！`,
+          delta: giftTotal,
+          countryId: chosen.id,
+          mood: 'happy',
+          tone: 'partner'
+        }, turnNotes, spinNum);
         break;
       }
 
-      case 'stop_house': {
-        const cards = shuffle(data.BASES, rng).slice(0, 3);
+      case 'stop_house':
+      case 'house_shop': {
+        const avail = getAvailableBases(state);
+        if (avail.length === 0) {
+          addLog(state, `🏡 ${p.name}：すべての拠点は売約済みだった！`, 'info', hooks);
+          await presentResult(hooks, p, {
+            badge: '不動産案内',
+            title: '全12拠点が売約済み！',
+            text: 'すべてのマイホーム・拠点にオーナーが決まっています！',
+            delta: 0,
+            countryId: p.countryId,
+            mood: 'normal',
+            tone: 'good'
+          }, turnNotes, spinNum);
+          break;
+        }
+        const candidates = shuffle(avail, rng).slice(0, 4).sort((a, b) => a.cost - b.cost);
         const discount = p.partner?.bonusType === 'base_discount' ? p.partner.bonusValue : 0;
         let chosen;
-        if (p.isCpu) chosen = cpuPickHouse(cards, p);
-        else if (hooks.askHouseChoice) chosen = await hooks.askHouseChoice(p, cards, discount);
+        if (p.isCpu) chosen = cpuPickHouse(candidates, p);
+        else if (hooks.askHouseChoice) chosen = await hooks.askHouseChoice(p, candidates, discount, avail);
         else chosen = null;
 
-        if (chosen) {
+        if (chosen && state.baseOwners[chosen.id] === undefined) {
           const price = Math.max(10000, chosen.cost - discount);
           adjustCash(state, p, -price, '拠点購入', hooks);
-          p.baseId = chosen.id;
+          state.baseOwners[chosen.id] = p.idx;
+          p.baseIds.push(chosen.id);
           markFired(state, 'house_buy');
-          addLog(state, `🏡 ${p.name} が拠点「${chosen.icon} ${chosen.name}」を購入！（${data.formatMoney(price)}${discount > 0 ? ' 相棒割引適用!' : ''}）`, 'good', hooks);
+          hooks.onBaseBought?.(p, chosen);
+          addLog(state, `🏡 ${p.name} が [${chosen.area}]「${chosen.icon} ${chosen.name}」を購入！（${data.formatMoney(price)}${discount > 0 ? ' 相棒割引!' : ''}）`, 'good', hooks);
+          await presentResult(hooks, p, {
+            badge: `🏡 拠点購入（${chosen.area}）`,
+            title: `${chosen.icon} ${chosen.name} を取得！`,
+            text: `マップ上に ${p.name} の旗とポーランドボールが建ちました！\nゴール時売却目安：${data.formatMoney(chosen.sellLow)}〜${data.formatMoney(chosen.sellHigh)}`,
+            delta: -price,
+            countryId: p.countryId,
+            mood: 'happy',
+            tone: 'good',
+            focusBaseId: chosen.id
+          }, turnNotes, spinNum);
         } else {
           addLog(state, `🏡 ${p.name} は今回の拠点購入を見送った。`, 'info', hooks);
+          if (p.isCpu) {
+            await presentResult(hooks, p, {
+              badge: '不動産案内',
+              title: '今回は見送り',
+              text: `${p.name} は資金温存のため拠点購入を見送りました。`,
+              delta: 0,
+              countryId: p.countryId,
+              mood: 'normal',
+              tone: 'good'
+            }, turnNotes, spinNum);
+          }
         }
         break;
       }
 
-      case 'stop_split2': {
+      case 'stop_split2':
+      case 'stop_split3': {
+        const opts = tile.type === 'stop_split2' ? data.MID_BRANCH_OPTIONS : data.LATE_BRANCH_OPTIONS;
+        const heading = tile.type === 'stop_split2' ? '第2分岐！次の3ルートから選択' : '第3分岐！終盤の3ルートから選択';
         let chosen;
-        if (p.isCpu) chosen = cpuPickMidBranch(p, rng);
-        else if (hooks.askBranchChoice) {
-          chosen = await hooks.askBranchChoice(p, data.MID_BRANCH_OPTIONS, '第2分岐！次の3ルートから選択', 'どのコースで億万長者の丘を目指す？');
-        } else chosen = data.MID_BRANCH_OPTIONS[0];
+        if (p.isCpu) chosen = cpuPickBranch(opts, p, rng);
+        else if (hooks.askBranchChoice) chosen = await hooks.askBranchChoice(p, opts, heading, 'どのコースで億万長者の丘を目指す？');
+        else chosen = opts[0];
 
-        p.midCourse = chosen.id;
+        if (tile.type === 'stop_split2') { p.midCourse = chosen.id; markFired(state, `mid_${chosen.id}`); }
+        else { p.lateCourse = chosen.id; markFired(state, `late_${chosen.id}`); }
         p.pendingNext = chosen.nextTileId;
-        markFired(state, `mid_${chosen.id}`);
         addLog(state, `🚦 ${p.name} は「${chosen.icon} ${chosen.title}」へ進路決定！`, 'info', hooks);
+        if (p.isCpu) {
+          await presentResult(hooks, p, {
+            badge: tile.type === 'stop_split2' ? '第2の3分岐' : '第3の3分岐',
+            title: `${chosen.icon} ${chosen.title} を選択！`,
+            text: chosen.desc,
+            delta: 0,
+            countryId: p.countryId,
+            mood: 'dash',
+            tone: 'good'
+          }, turnNotes, spinNum);
+        }
         break;
       }
 
@@ -517,41 +554,50 @@ window.PBJEngine = (() => {
         const canUpgrade = p.policyId && p.policyRank < 3;
         const cards = drawPolicyCards(null, p.policyId, rng, 3);
         let action;
-        if (p.isCpu) {
-          action = canUpgrade ? { mode: 'upgrade' } : { mode: 'switch', policy: cpuPickPolicy(cards) };
-        } else if (hooks.askPolicyChange) {
-          action = await hooks.askPolicyChange(p, canUpgrade, cards);
-        } else {
-          action = canUpgrade ? { mode: 'upgrade' } : { mode: 'skip' };
-        }
+        if (p.isCpu) action = canUpgrade ? { mode: 'upgrade' } : { mode: 'switch', policy: cpuPickPolicy(cards) };
+        else if (hooks.askPolicyChange) action = await hooks.askPolicyChange(p, canUpgrade, cards);
+        else action = canUpgrade ? { mode: 'upgrade' } : { mode: 'skip' };
 
         if (action?.mode === 'upgrade') {
-          upgradePolicy(state, p, hooks);
+          const res = upgradePolicy(state, p, hooks);
+          if (p.isCpu) {
+            await presentResult(hooks, p, {
+              badge: '施策ランクアップ！',
+              title: res.upgraded ? `${res.info.icon} ${res.info.title} (R${res.info.rank})` : '最高ランク革新ボーナス！',
+              text: res.upgraded ? `給料が ${data.formatMoney(res.info.salary)} にアップ！` : '+$50,000 革新ボーナス獲得！',
+              delta: res.upgraded ? 0 : 50000,
+              countryId: p.countryId, mood: 'happy', tone: 'good'
+            }, turnNotes, spinNum);
+          }
         } else if (action?.mode === 'switch' && action.policy) {
           p.policyId = action.policy.id;
           p.policyRank = 1;
           markFired(state, 'policy_switch');
           const info = data.getPolicyRankData(action.policy.id, 1);
           addLog(state, `🔄 ${p.name} が国家施策を「${info.icon} ${info.title}」に転換！`, 'info', hooks);
-        } else {
-          addLog(state, `🔄 ${p.name} は現在の国家施策を継続した。`, 'info', hooks);
+          if (p.isCpu) {
+            await presentResult(hooks, p, {
+              badge: '国家施策を転換！',
+              title: `${info.icon} ${info.title}`,
+              text: `新給料 ${data.formatMoney(info.salary)} ／ ラッキー#${info.luckyNum}`,
+              delta: 0, countryId: p.countryId, mood: 'happy', tone: 'good'
+            }, turnNotes, spinNum);
+          }
         }
         break;
       }
 
       case 'policy_upgrade': {
         const res = upgradePolicy(state, p, hooks);
-        if (!p.isCpu && hooks.showEvent) {
-          await hooks.showEvent(p, {
-            badge: '施策ランクアップ！',
-            title: res.upgraded ? `${res.info.icon} ${res.info.title} (R${res.info.rank})` : '最高ランク革新ボーナス！',
-            text: res.upgraded ? `給料が ${data.formatMoney(res.info.salary)} に大幅アップ！\n${res.info.desc}` : 'すでにR3到達！ボーナスとして +$50,000 獲得！',
-            delta: res.upgraded ? 0 : 50000,
-            countryId: p.countryId,
-            mood: 'happy',
-            tone: 'good'
-          });
-        }
+        await presentResult(hooks, p, {
+          badge: '施策ランクアップ！',
+          title: res.upgraded ? `${res.info.icon} ${res.info.title} (R${res.info.rank})` : '最高ランク革新ボーナス！',
+          text: res.upgraded ? `給料が ${data.formatMoney(res.info.salary)} に大幅アップ！\n${res.info.desc}` : 'すでにR3到達！ボーナス +$50,000 獲得！',
+          delta: res.upgraded ? 0 : 50000,
+          countryId: p.countryId,
+          mood: 'happy',
+          tone: 'good'
+        }, turnNotes, spinNum);
         break;
       }
 
@@ -559,17 +605,15 @@ window.PBJEngine = (() => {
       case 'ally_double': {
         const count = tile.type === 'ally_double' ? 2 : 1;
         const added = recruitAllies(state, p, count, rng, hooks);
-        if (!p.isCpu && hooks.showEvent) {
-          await hooks.showEvent(p, {
-            badge: count >= 2 ? 'ダブル仲間加入！' : '新しい仲間！',
-            title: added.map((a) => a.name).join(' ＆ ') + ' が乗車！',
-            text: `探検カートがにぎやかに！ゴール時に1人あたり ${data.formatMoney(data.ALLY_GOAL_BONUS)} の絆ボーナス！`,
-            delta: 0,
-            countryId: added[0].id,
-            mood: 'happy',
-            tone: 'good'
-          });
-        }
+        await presentResult(hooks, p, {
+          badge: count >= 2 ? 'ダブル仲間加入！' : '新しい仲間！',
+          title: added.map((a) => a.name).join(' ＆ ') + ' が乗車！',
+          text: `後部座席に仲間が増えた！（現在 計${p.allies.length}人）\nゴール時に1人あたり ${data.formatMoney(data.ALLY_GOAL_BONUS)}！`,
+          delta: 0,
+          countryId: added[0].id,
+          mood: 'happy',
+          tone: 'good'
+        }, turnNotes, spinNum);
         break;
       }
 
@@ -580,24 +624,32 @@ window.PBJEngine = (() => {
         hooks.onPopup?.(p.idx, `${tr.icon} お宝!`, '#7c3aed', 'happy');
         hooks.onConfetti?.(p.idx, 18);
         addLog(state, `💎 ${p.name} がお宝「${tr.icon} ${tr.name}（価値 ${data.formatMoney(tr.value)}）」を発見！`, 'good', hooks);
-        if (!p.isCpu && hooks.showEvent) {
-          await hooks.showEvent(p, {
-            badge: 'お宝カード発見！',
-            title: `${tr.icon} ${tr.name}`,
-            text: `${tr.desc}\nゴール時に ${data.formatMoney(tr.value)} で換金される！`,
-            delta: 0,
-            countryId: p.countryId,
-            mood: 'happy',
-            tone: 'treasure'
-          });
-        }
+        await presentResult(hooks, p, {
+          badge: 'お宝カード発見！',
+          title: `${tr.icon} ${tr.name}`,
+          text: `${tr.desc}\nゴール時に ${data.formatMoney(tr.value)} で換金！`,
+          delta: 0,
+          countryId: p.countryId,
+          mood: 'happy',
+          tone: 'treasure'
+        }, turnNotes, spinNum);
         break;
       }
 
       case 'stock_shop': {
         if (p.isCpu) {
-          if (p.cash >= 75000 && p.stocks.length < 4) {
-            buyStock(state, p.idx, 1 + Math.floor(rng() * 9), hooks);
+          if (p.cash >= 80000 && p.stocks.length < 7) {
+            const sNum = 1 + Math.floor(rng() * 9);
+            const bought = buyStock(state, p.idx, sNum, hooks);
+            if (bought) {
+              const st = data.getStockByNum(sNum);
+              await presentResult(hooks, p, {
+                badge: '株券購入',
+                title: `📈 #${sNum} ${st.name} を購入！`,
+                text: `ルーレットで #${sNum} が出るたび配当 +$20,000！`,
+                delta: -50000, countryId: p.countryId, mood: 'happy', tone: 'good'
+              }, turnNotes, spinNum);
+            }
           }
         } else if (hooks.askStockShop) {
           const pickedNum = await hooks.askStockShop(p);
@@ -607,39 +659,33 @@ window.PBJEngine = (() => {
       }
 
       case 'stock_div_2x': {
-        let anyHolder = false;
         for (const pl of state.players) {
           if (pl.stocks.length > 0) {
-            anyHolder = true;
             const partnerExtra = pl.partner?.bonusType === 'stock_div' ? pl.partner.bonusValue : 0;
             const amt = pl.stocks.length * (30000 + partnerExtra);
             adjustCash(state, pl, amt, '特別配当', hooks);
             pl.stats.stockIncome += amt;
           }
         }
-        if (p.stocks.length === 0) {
-          adjustCash(state, p, 25000, '市場活性ボーナス', hooks);
-        }
+        if (p.stocks.length === 0) adjustCash(state, p, 25000, '市場活性ボーナス', hooks);
         markFired(state, 'stock_div_2x');
-        addLog(state, `💹 特別配当タイム！${anyHolder ? '全株主へ1株あたり+$30,000！' : ''}${p.name} もボーナス獲得！`, 'good', hooks);
-        if (!p.isCpu && hooks.showEvent) {
-          await hooks.showEvent(p, {
-            badge: '特別配当タイム！',
-            title: '証券市場が大フィーバー！',
-            text: p.stocks.length > 0 ? `保有株 ${p.stocks.length}株 分の特別配当を受け取った！` : 'お祝いボーナス +$25,000 を獲得！（株を持っていたらもっとお得！）',
-            delta: p.stocks.length > 0 ? p.stocks.length * 30000 : 25000,
-            countryId: p.countryId,
-            mood: 'happy',
-            tone: 'good'
-          });
-        }
+        addLog(state, `💹 特別配当タイム！全株主へ1株あたり+$30,000！`, 'good', hooks);
+        await presentResult(hooks, p, {
+          badge: '特別配当タイム！',
+          title: '証券市場が大フィーバー！',
+          text: p.stocks.length > 0 ? `保有株 ${p.stocks.length}株 分の特別配当を獲得！` : 'お祝いボーナス +$25,000 を獲得！',
+          delta: p.stocks.length > 0 ? p.stocks.length * 30000 : 25000,
+          countryId: p.countryId,
+          mood: 'happy',
+          tone: 'good'
+        }, turnNotes, spinNum);
         break;
       }
 
       case 'roulette_gamble': {
         const gNum = 1 + Math.floor(rng() * 10);
         if (hooks.onSpin) {
-          await hooks.onSpin(p, { targetNum: gNum, extraSpins: 3, stopOffset: 0.5, duration: p.isCpu ? 1200 : 2200, label: '大勝負ルーレット！' });
+          await hooks.onSpin(p, { targetNum: gNum, extraSpins: 3, stopOffset: 0.5, duration: p.isCpu ? 1100 : 2100, label: `${p.name} の大勝負ルーレット！` });
         }
         let delta = 50000;
         let msg = 'ミドル賞！+$50,000！';
@@ -648,24 +694,21 @@ window.PBJEngine = (() => {
         const res = adjustCash(state, p, delta, 'ルーレット大勝負', hooks, { isBadEvent: delta < 0 });
         markFired(state, 'roulette_gamble');
         addLog(state, `🎲 ${p.name} の大勝負ルーレット：${gNum} → ${msg}`, delta >= 0 ? 'good' : 'bad', hooks);
-        if (!p.isCpu && hooks.showEvent) {
-          await hooks.showEvent(p, {
-            badge: `大勝負結果：${gNum}`,
-            title: delta >= 80000 ? '🎉 大当たり！！' : (delta > 0 ? '✨ ナイス配当！' : '💦 残念…'),
-            text: msg,
-            delta: res.finalDelta,
-            countryId: p.countryId,
-            mood: delta >= 0 ? 'happy' : 'hurt',
-            tone: delta >= 0 ? 'good' : 'bad'
-          });
-        }
+        await presentResult(hooks, p, {
+          badge: `大勝負結果：${gNum}`,
+          title: delta >= 80000 ? '🎉 大当たり！！' : (delta > 0 ? '✨ ナイス配当！' : '💦 残念…'),
+          text: msg,
+          delta: res.finalDelta,
+          countryId: p.countryId,
+          mood: delta >= 0 ? 'happy' : 'hurt',
+          tone: delta >= 0 ? 'good' : 'bad'
+        }, turnNotes, spinNum);
         break;
       }
 
       case 'good':
       case 'happening':
       case 'high_risk': {
-        if (tile.type === 'payday') break;
         const pool = tile.type === 'good'
           ? data.GOOD_EVENTS
           : (tile.type === 'happening' ? data.HAPPENING_EVENTS : data.HIGH_RISK_EVENTS);
@@ -674,22 +717,31 @@ window.PBJEngine = (() => {
         if (ev.delta >= 0) p.stats.goodEvents += 1;
         else p.stats.badEvents += 1;
         markFired(state, tile.type);
-        addLog(
-          state,
-          `${ev.delta >= 0 ? '✨' : '⚡'} ${p.name}：「${ev.title}」(${res.finalDelta >= 0 ? '+' : ''}${data.formatMoney(res.finalDelta)})`,
-          ev.delta >= 0 ? 'good' : 'bad',
-          hooks
-        );
-        if (!p.isCpu && hooks.showEvent) {
-          await hooks.showEvent(p, {
-            badge: tile.type === 'high_risk' ? 'ハイリスク投資' : (ev.delta >= 0 ? 'ハッピーイベント' : 'ハプニング！'),
-            title: ev.title,
-            text: ev.text + (res.finalDelta !== ev.delta ? '\n（相棒のサポートで出費を軽減！）' : ''),
-            delta: res.finalDelta,
+        addLog(state, `${ev.delta >= 0 ? '✨' : '⚡'} ${p.name}：「${ev.title}」(${res.finalDelta >= 0 ? '+' : ''}${data.formatMoney(res.finalDelta)})`, ev.delta >= 0 ? 'good' : 'bad', hooks);
+        await presentResult(hooks, p, {
+          badge: tile.type === 'high_risk' ? 'ハイリスク投資' : (ev.delta >= 0 ? 'ハッピーイベント' : 'ハプニング！'),
+          title: ev.title,
+          text: ev.text + (res.finalDelta !== ev.delta ? '\n（相棒のサポートで出費を軽減！）' : ''),
+          delta: res.finalDelta,
+          countryId: p.countryId,
+          mood: ev.delta >= 0 ? 'happy' : 'hurt',
+          tone: ev.delta >= 0 ? 'good' : 'bad'
+        }, turnNotes, spinNum);
+        break;
+      }
+
+      case 'payday': {
+        // Show turn summary if player stopped directly on payday!
+        if (p.isCpu || turnNotes.length > 0) {
+          await presentResult(hooks, p, {
+            badge: '💰 給料日ぴったり！',
+            title: 'ジャストボーナス 1.5倍！',
+            text: `給料日マスにぴったり停止しました！`,
+            delta: Math.round(getCurrentSalary(p) * 1.5),
             countryId: p.countryId,
-            mood: ev.delta >= 0 ? 'happy' : 'hurt',
-            tone: ev.delta >= 0 ? 'good' : 'bad'
-          });
+            mood: 'happy',
+            tone: 'good'
+          }, turnNotes, spinNum);
         }
         break;
       }
@@ -699,43 +751,32 @@ window.PBJEngine = (() => {
           p.finished = true;
           p.finishOrder = state.finishCount + 1;
           state.finishCount += 1;
-          const bonus = data.FINISH_BONUSES[p.finishOrder - 1] ?? 20000;
+          const bonus = data.FINISH_BONUSES[p.finishOrder - 1] ?? 30000;
           adjustCash(state, p, bonus, `${p.finishOrder}着ゴール`, hooks);
-          hooks.onConfetti?.(p.idx, 45);
+          hooks.onConfetti?.(p.idx, 50);
           markFired(state, 'goal');
           addLog(state, `👑 ${p.name} が第${p.finishOrder}着で億万長者の丘にゴール！先着ボーナス +${data.formatMoney(bonus)}！`, 'good', hooks);
-          if (!p.isCpu && hooks.showEvent) {
-            await hooks.showEvent(p, {
-              badge: `第${p.finishOrder}着 ゴール！`,
-              title: '👑 億万長者の丘へ到着！',
-              text: `先着ボーナス ${data.formatMoney(bonus)} を獲得！\n全員がゴールしたら最終資産精算＆表彰式が始まります！`,
-              delta: bonus,
-              countryId: p.countryId,
-              mood: 'happy',
-              tone: 'goal'
-            });
-          }
+          await presentResult(hooks, p, {
+            badge: `第${p.finishOrder}着 ゴール！`,
+            title: '👑 億万長者の丘へ到着！',
+            text: `先着ボーナス ${data.formatMoney(bonus)} を獲得！`,
+            delta: bonus,
+            countryId: p.countryId,
+            mood: 'happy',
+            tone: 'goal'
+          }, turnNotes, spinNum);
         }
         break;
       }
-
-      case 'payday':
-        // Already handled during step pass/land check
-        break;
     }
   }
 
-  // Compute complete final settlement & awards
   async function computeSettlement(state, hooks = {}, rng = Math.random) {
     const data = D();
     const marketRoll = 1 + Math.floor(rng() * 10);
     if (hooks.onSpin) {
       await hooks.onSpin({ name: '不動産市場', countryId: 'swiss_ball' }, {
-        targetNum: marketRoll,
-        extraSpins: 4,
-        stopOffset: 0.5,
-        duration: 2400,
-        label: '不動産売却相場ルーレット！'
+        targetNum: marketRoll, extraSpins: 4, stopOffset: 0.5, duration: 2200, label: '不動産売却相場ルーレット！'
       });
     }
     const tier = marketRoll <= 3 ? 'low' : (marketRoll <= 7 ? 'mid' : 'high');
@@ -743,10 +784,8 @@ window.PBJEngine = (() => {
     state.marketTier = tier;
 
     const rows = state.players.map((p) => {
-      const base = p.baseId ? data.getBaseById(p.baseId) : null;
-      const baseSale = base
-        ? (tier === 'low' ? base.sellLow : (tier === 'mid' ? base.sellMid : base.sellHigh))
-        : 0;
+      const ownedBases = (p.baseIds || []).map((id) => data.getBaseById(id)).filter(Boolean);
+      const baseSale = ownedBases.reduce((sum, b) => sum + (tier === 'low' ? b.sellLow : (tier === 'mid' ? b.sellMid : b.sellHigh)), 0);
       const partnerBonus = p.partner ? data.PARTNER_GOAL_BONUS : 0;
       const partnerAllyExtra = p.partner?.bonusType === 'ally_bonus' ? p.partner.bonusValue : 0;
       const allyBonus = p.allies.length * (data.ALLY_GOAL_BONUS + partnerAllyExtra);
@@ -758,26 +797,14 @@ window.PBJEngine = (() => {
       const totalAssets = p.cash + partnerBonus + allyBonus + baseSale + stockSale + treasureSale + noteRepay;
 
       return {
-        idx: p.idx,
-        name: p.name,
-        countryId: p.countryId,
-        colorIdx: p.colorIdx,
+        idx: p.idx, name: p.name, countryId: p.countryId, colorIdx: p.colorIdx,
         finishOrder: p.finishOrder,
         policy: p.policyId ? data.getPolicyRankData(p.policyId, p.policyRank) : null,
-        partner: p.partner,
-        allyCount: p.allies.length,
-        baseName: base ? `${base.icon} ${base.name}` : 'なし',
-        stockCount: p.stocks.length,
-        treasureCount: p.treasures.length,
-        notesCount: p.notes,
-        cash: p.cash,
-        partnerBonus,
-        allyBonus,
-        baseSale,
-        stockSale,
-        treasureSale,
-        noteRepay,
-        totalAssets,
+        partner: p.partner, allyCount: p.allies.length,
+        baseCount: ownedBases.length,
+        baseName: ownedBases.length ? ownedBases.map((b) => `${b.icon}${b.name}`).join(', ') : 'なし',
+        stockCount: p.stocks.length, treasureCount: p.treasures.length, notesCount: p.notes,
+        cash: p.cash, partnerBonus, allyBonus, baseSale, stockSale, treasureSale, noteRepay, totalAssets,
         badEvents: p.stats.badEvents
       };
     });
@@ -785,23 +812,16 @@ window.PBJEngine = (() => {
     rows.sort((a, b) => b.totalAssets - a.totalAssets);
     rows.forEach((r, i) => { r.rank = i + 1; });
 
-    // Fun Awards
     const mostAllies = rows.slice().sort((a, b) => b.allyCount - a.allyCount)[0];
+    const mostBases = rows.slice().sort((a, b) => b.baseCount - a.baseCount)[0];
     const mostTreasures = rows.slice().sort((a, b) => b.treasureSale - a.treasureSale)[0];
     const mostUnlucky = rows.slice().sort((a, b) => b.badEvents - a.badEvents)[0];
 
-    const awards = [
-      { title: '👑 大富豪キング', winner: rows[0]?.name, detail: data.formatMoney(rows[0]?.totalAssets || 0) }
-    ];
-    if (mostAllies && mostAllies.allyCount > 0) {
-      awards.push({ title: '🤝 ベストパートナー＆仲間賞', winner: mostAllies.name, detail: `仲間 ${mostAllies.allyCount}人` });
-    }
-    if (mostTreasures && mostTreasures.treasureSale > 0) {
-      awards.push({ title: '💎 お宝コレクター賞', winner: mostTreasures.name, detail: data.formatMoney(mostTreasures.treasureSale) });
-    }
-    if (mostUnlucky && mostUnlucky.badEvents > 0) {
-      awards.push({ title: '🎢 波乱万丈賞', winner: mostUnlucky.name, detail: `ハプニング ${mostUnlucky.badEvents}回` });
-    }
+    const awards = [{ title: '👑 大富豪キング', winner: rows[0]?.name, detail: data.formatMoney(rows[0]?.totalAssets || 0) }];
+    if (mostBases?.baseCount > 0) awards.push({ title: '🏡 不動産王', winner: mostBases.name, detail: `拠点 ${mostBases.baseCount}軒` });
+    if (mostAllies?.allyCount > 0) awards.push({ title: '🤝 ベストパートナー＆仲間賞', winner: mostAllies.name, detail: `仲間 ${mostAllies.allyCount}人` });
+    if (mostTreasures?.treasureSale > 0) awards.push({ title: '💎 お宝コレクター賞', winner: mostTreasures.name, detail: data.formatMoney(mostTreasures.treasureSale) });
+    if (mostUnlucky?.badEvents > 0) awards.push({ title: '🎢 波乱万丈賞', winner: mostUnlucky.name, detail: `ハプニング ${mostUnlucky.badEvents}回` });
 
     state.settlement = { marketRoll, tier, rows, awards };
     state.phase = 'settlement';
@@ -810,15 +830,7 @@ window.PBJEngine = (() => {
   }
 
   return {
-    createRng,
-    createInitialState,
-    getCurrentSalary,
-    buyStock,
-    repayNote,
-    runTurn,
-    computeSettlement,
-    advanceTurn,
-    adjustCash,
-    resolveSpinBonuses
+    createRng, createInitialState, getAvailableBases, getCurrentSalary,
+    buyStock, repayNote, runTurn, computeSettlement, advanceTurn, adjustCash, resolveSpinBonuses
   };
 })();

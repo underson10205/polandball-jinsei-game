@@ -1,19 +1,39 @@
-// Polandball Classic Game of Life — Data & Board Graph (Zero-Build Static Module)
-// Logical folding board: 2400 x 1600 (center fold crease at x = 1200)
+// Polandball Classic Game of Life — Deluxe 6-Panel Expansion Data & Board Graph
+// Total tabletop world: 5400 x 3000 (+ margins 220x180 => 5840 x 3360)
+// 6 connected cardboard panels, 3x 3-way branch splits, ~175-185 tiles per path (4.3x longer!), 12 physical on-map bases!
 window.PBJData = (() => {
-  const BOARD_W = 2400;
-  const BOARD_H = 1600;
-  const TABLE_MARGIN_X = 180;
-  const TABLE_MARGIN_Y = 150;
+  const BOARD_W = 5400;
+  const BOARD_H = 3000;
+  const TABLE_MARGIN_X = 220;
+  const TABLE_MARGIN_Y = 180;
 
-  // Embedded physical plastic roulette well on the folding board
-  const ROULETTE_WELL = { x: 675, y: 805, r: 175 };
+  // Embedded physical plastic roulette well inside Panel 1
+  const ROULETTE_WELL = { x: 960, y: 2260, r: 175 };
+
+  // 6 Connected Deluxe Tabletop Panels (staggered heights for authentic multi-board feel!)
+  const PANELS = [
+    { id: 'p1', x: 80, y: 1580, w: 1740, h: 1320, name: 'AREA 1 出発の大地', bg1: '#c8e9a0', bg2: '#9ed979', accent: '#2563eb' },
+    { id: 'p2', x: 1850, y: 1520, w: 1680, h: 1360, name: 'AREA 2 相棒パーク＆港町', bg1: '#d8ecc0', bg2: '#a8dc8e', accent: '#e11d48' },
+    { id: 'p3', x: 3560, y: 1580, w: 1760, h: 1320, name: 'AREA 3 都心・投資・秘境', bg1: '#c9e8b8', bg2: '#b8df86', accent: '#d97706' },
+    { id: 'p4', x: 3560, y: 120, w: 1760, h: 1380, name: 'AREA 4 アルプス＆砂漠王国', bg1: '#ebe7bc', bg2: '#d5cf8a', accent: '#0d9488' },
+    { id: 'p5', x: 1850, y: 80, w: 1680, h: 1380, name: 'AREA 5 宇宙港＆万博ドリーム', bg1: '#d4e4f7', bg2: '#b4d2f0', accent: '#7c3aed' },
+    { id: 'p6', x: 80, y: 120, w: 1740, h: 1380, name: 'AREA 6 ゴールデン・ハイウェイ', bg1: '#f8efc6', bg2: '#ebd58e', accent: '#ca8a04' }
+  ];
+
+  // Physical connector bridges linking adjacent cardboard panels
+  const CONNECTORS = [
+    { x: 1800, y: 1720, w: 72, h: 120, label: '→ AREA 2' },
+    { x: 3510, y: 2610, w: 72, h: 120, label: '→ AREA 3' },
+    { x: 4860, y: 1470, w: 140, h: 130, label: '↑ AREA 4' },
+    { x: 3510, y: 255, w: 72, h: 120, label: '← AREA 5' },
+    { x: 1800, y: 675, w: 72, h: 120, label: '← AREA 6' }
+  ];
 
   // Classic Game of Life plastic car colors
   const CAR_COLORS = [
-    { id: 'red', name: 'レッド', body: '#e63946', dark: '#a31b27', light: '#ff7b85', trim: '#ffd166' },
+    { id: 'red', name: 'レッド', body: '#e63946', dark: '#991b22', light: '#ff7b85', trim: '#ffd166' },
     { id: 'blue', name: 'ブルー', body: '#2563eb', dark: '#173ca3', light: '#7aa7ff', trim: '#f8fafc' },
-    { id: 'yellow', name: 'イエロー', body: '#eab308', dark: '#a16f00', light: '#ffe066', trim: '#1e293b' },
+    { id: 'yellow', name: 'イエロー', body: '#eab308', dark: '#9a6700', light: '#ffe066', trim: '#1e293b' },
     { id: 'green', name: 'グリーン', body: '#16a34a', dark: '#0f6a30', light: '#6ee79c', trim: '#fef08a' }
   ];
 
@@ -39,13 +59,8 @@ window.PBJData = (() => {
 
   // 11 National Policy Trees x 3 Ranks = 33 stages (replaces traditional jobs)
   const POLICIES = [
-    // --- Research Course (High Salary) ---
     {
-      id: 'flying_car',
-      course: 'research',
-      luckyNum: 2,
-      icon: '🚗',
-      color: '#2563eb',
+      id: 'flying_car', course: 'research', luckyNum: 2, icon: '🚗', color: '#2563eb',
       ranks: [
         { rank: 1, title: '空飛ぶ車販売国家', salary: 60000, desc: '渋滞ゼロの未来モビリティを世界へ輸出！' },
         { rank: 2, title: '自動運転都市国家', salary: 95000, desc: '国全体がAI交通網になり輸出額が爆増！' },
@@ -53,11 +68,7 @@ window.PBJData = (() => {
       ]
     },
     {
-      id: 'ai_robot',
-      course: 'research',
-      luckyNum: 4,
-      icon: '🤖',
-      color: '#4f46e5',
+      id: 'ai_robot', course: 'research', luckyNum: 4, icon: '🤖', color: '#4f46e5',
       ranks: [
         { rank: 1, title: '次世代AIロボット開発国', salary: 65000, desc: '世界中で働く親切ロボットを開発・販売！' },
         { rank: 2, title: '自律アンドロイド輸出国', salary: 100000, desc: '家事から探検までこなす万能モデルが大ヒット！' },
@@ -65,11 +76,7 @@ window.PBJData = (() => {
       ]
     },
     {
-      id: 'fusion_energy',
-      course: 'research',
-      luckyNum: 7,
-      icon: '⚛️',
-      color: '#0891b2',
+      id: 'fusion_energy', course: 'research', luckyNum: 7, icon: '⚛️', color: '#0891b2',
       ranks: [
         { rank: 1, title: '核融合エネルギー立国', salary: 55000, desc: '夢のクリーン電源を実用化して世界に売電！' },
         { rank: 2, title: '無限電力輸出大国', salary: 95000, desc: '世界中の電気代をまかなう新エネルギー王者！' },
@@ -77,24 +84,15 @@ window.PBJData = (() => {
       ]
     },
     {
-      id: 'lunar_resort',
-      course: 'research',
-      luckyNum: 10,
-      icon: '🚀',
-      color: '#7c3aed',
+      id: 'lunar_resort', course: 'research', luckyNum: 10, icon: '🚀', color: '#7c3aed',
       ranks: [
         { rank: 1, title: '月面リゾート開発国', salary: 70000, desc: '低重力ホテルが大人気！ポーランドも羨む計画！' },
         { rank: 2, title: '火星移住推進国', salary: 105000, desc: '赤い大地に新都市を建設して移住ツアー開催！' },
         { rank: 3, title: '恒星間航行連邦', salary: 160000, desc: 'ついに「宇宙に行ける」時代を切り開いた国家！' }
       ]
     },
-    // --- Industry Course (Balanced & Fast Start) ---
     {
-      id: 'world_gourmet',
-      course: 'industry',
-      luckyNum: 3,
-      icon: '🍜',
-      color: '#ea580c',
+      id: 'world_gourmet', course: 'industry', luckyNum: 3, icon: '🍜', color: '#ea580c',
       ranks: [
         { rank: 1, title: '世界グルメ＆観光立国', salary: 35000, desc: '行列必至の名物料理で観光客が押し寄せる！' },
         { rank: 2, title: 'ミシュラン美食帝国', salary: 65000, desc: '世界中の美食家が毎年訪れるグルメ聖地に！' },
@@ -102,11 +100,7 @@ window.PBJData = (() => {
       ]
     },
     {
-      id: 'linear_rail',
-      course: 'industry',
-      luckyNum: 1,
-      icon: '🚄',
-      color: '#0284c7',
+      id: 'linear_rail', course: 'industry', luckyNum: 1, icon: '🚄', color: '#0284c7',
       ranks: [
         { rank: 1, title: '超高速リニア鉄道輸出国', salary: 40000, desc: '秒単位で正確な超特急を大陸中へ輸出！' },
         { rank: 2, title: '大陸横断チューブ国', salary: 70000, desc: '真空チューブ網で世界を1時間で結ぶ！' },
@@ -114,11 +108,7 @@ window.PBJData = (() => {
       ]
     },
     {
-      id: 'game_culture',
-      course: 'industry',
-      luckyNum: 6,
-      icon: '🎮',
-      color: '#db2777',
+      id: 'game_culture', course: 'industry', luckyNum: 6, icon: '🎮', color: '#db2777',
       ranks: [
         { rank: 1, title: 'エンタメ・ゲーム文化発信国', salary: 35000, desc: '大人気ゲームとアニメで世界が熱狂中！' },
         { rank: 2, title: 'ワールドメタバース大国', salary: 70000, desc: '世界中の若者が集う仮想都市の運営国！' },
@@ -126,24 +116,15 @@ window.PBJData = (() => {
       ]
     },
     {
-      id: 'luxury_watch',
-      course: 'industry',
-      luckyNum: 9,
-      icon: '⌚',
-      color: '#ca8a04',
+      id: 'luxury_watch', course: 'industry', luckyNum: 9, icon: '⌚', color: '#ca8a04',
       ranks: [
-        { rank: 1, title: '精密時計＆高級チョコ輸出国', salary: 45000, desc: '職人技が光るブランド品が高値で飛ぶように売れる！' },
+        { rank: 1, title: '精密時計＆高級チョコ輸出国', salary: 45000, desc: '職人技のブランド品が高値で売れる！' },
         { rank: 2, title: '世界金融ブランド大国', salary: 75000, desc: '世界中の王室と富豪が信頼する中立ブランド！' },
         { rank: 3, title: '黄金の中立王国', salary: 120000, desc: 'どんな不況でも値崩れしない鉄壁の経済力！' }
       ]
     },
-    // --- Frontier Course (Adventure & Bonus) ---
     {
-      id: 'ocean_treasure',
-      course: 'frontier',
-      luckyNum: 5,
-      icon: '⚓',
-      color: '#0d9488',
+      id: 'ocean_treasure', course: 'frontier', luckyNum: 5, icon: '⚓', color: '#0d9488',
       ranks: [
         { rank: 1, title: '海洋資源＆秘宝発掘国', salary: 30000, desc: '大海原に眠る沈没船と希少資源を探査！' },
         { rank: 2, title: '深海レアメタル大国', salary: 75000, desc: '海底基地から超貴重な金属を次々採掘！' },
@@ -151,11 +132,7 @@ window.PBJData = (() => {
       ]
     },
     {
-      id: 'desert_park',
-      course: 'frontier',
-      luckyNum: 8,
-      icon: '🏜️',
-      color: '#d97706',
+      id: 'desert_park', course: 'frontier', luckyNum: 8, icon: '🏜️', color: '#d97706',
       ranks: [
         { rank: 1, title: '砂漠の未来テーマパーク国', salary: 40000, desc: '砂漠に巨大な光るリゾートをドカンと建設！' },
         { rank: 2, title: '黄金のオアシス都市', salary: 80000, desc: '世界一豪華な噴水ショーとタワーが集結！' },
@@ -163,11 +140,7 @@ window.PBJData = (() => {
       ]
     },
     {
-      id: 'geothermal_spa',
-      course: 'frontier',
-      luckyNum: 3,
-      icon: '♨️',
-      color: '#e11d48',
+      id: 'geothermal_spa', course: 'frontier', luckyNum: 3, icon: '♨️', color: '#e11d48',
       ranks: [
         { rank: 1, title: '地熱温泉＆秘境リゾート国', salary: 35000, desc: '極上の秘湯とオーロラ鑑賞で大評判！' },
         { rank: 2, title: '世界一の癒し聖地', salary: 70000, desc: '各国の首脳が疲れを癒しに来る外交の舞台！' },
@@ -220,14 +193,20 @@ window.PBJData = (() => {
     { id: 'colombia_ball', name: 'コロンビア', role: 'コーヒー焙煎士' }
   ];
 
-  // 6 Bases / My Home Cards
+  // 12 Physical On-Map Bases / My Home Plots (unique ownership shown live on the 2.5D map!)
   const BASES = [
-    { id: 'camp', name: 'キャンプ基地', icon: '⛺', cost: 40000, sellLow: 45000, sellMid: 60000, sellHigh: 80000, desc: '焚き火が心地よいコンパクト基地！' },
-    { id: 'cottage', name: '田舎のレンガコテージ', icon: '🏡', cost: 80000, sellLow: 95000, sellMid: 120000, sellHigh: 155000, desc: 'お花畑に囲まれた温かいお家。' },
-    { id: 'castle_town', name: '城下町レジデンス', icon: '🏘️', cost: 140000, sellLow: 160000, sellMid: 205000, sellHigh: 260000, desc: '石畳の広場が見える人気物件！' },
-    { id: 'ocean_villa', name: '南国オーシャン・ヴィラ', icon: '🏖️', cost: 200000, sellLow: 230000, sellMid: 290000, sellHigh: 370000, desc: 'プールとプライベートビーチ付き！' },
-    { id: 'golden_palace', name: 'ヨーロッパ黄金宮殿', icon: '🏰', cost: 300000, sellLow: 340000, sellMid: 430000, sellHigh: 540000, desc: '噴水庭園のある圧巻の宮殿！' },
-    { id: 'sky_city', name: '軌道エレベーター天空シティ', icon: '🌆', cost: 420000, sellLow: 480000, sellMid: 600000, sellHigh: 760000, desc: '宇宙に一番近い究極のマイホーム！' }
+    { id: 'camp', name: '渓谷キャンプ基地', icon: '⛺', panel: 'p1', area: 'AREA 1', x: 650, y: 2565, cost: 40000, sellLow: 50000, sellMid: 70000, sellHigh: 95000, desc: '焚き火が心地よいコンパクト基地！' },
+    { id: 'cottage', name: '緑の丘コテージ', icon: '🏡', panel: 'p1', area: 'AREA 1', x: 1270, y: 2550, cost: 75000, sellLow: 90000, sellMid: 125000, sellHigh: 165000, desc: 'お花畑に囲まれた温かいお家。' },
+    { id: 'castle_town', name: '城下町レジデンス', icon: '🏘️', panel: 'p2', area: 'AREA 2', x: 2680, y: 1990, cost: 110000, sellLow: 130000, sellMid: 175000, sellHigh: 230000, desc: '石畳の広場が見える人気物件！' },
+    { id: 'harbor_loft', name: 'ハーバー展望ロフト', icon: '⚓', panel: 'p2', area: 'AREA 2', x: 2710, y: 2435, cost: 145000, sellLow: 170000, sellMid: 225000, sellHigh: 290000, desc: '港と灯台を一望できる海辺の拠点。' },
+    { id: 'ocean_villa', name: '南国オーシャン・ヴィラ', icon: '🏖️', panel: 'p3', area: 'AREA 3', x: 4020, y: 1980, cost: 185000, sellLow: 215000, sellMid: 285000, sellHigh: 370000, desc: 'プールとビーチ付きの豪華別荘！' },
+    { id: 'coral_island', name: 'プライベート珊瑚島', icon: '🏝️', panel: 'p3', area: 'AREA 3', x: 4930, y: 2350, cost: 220000, sellLow: 260000, sellMid: 340000, sellHigh: 440000, desc: '透き通る海に浮かぶ自分だけの島！' },
+    { id: 'sakura_castle', name: '伝統の桜城', icon: '🏯', panel: 'p3', area: 'AREA 3', x: 4480, y: 2490, cost: 245000, sellLow: 285000, sellMid: 375000, sellHigh: 485000, desc: '春には桜吹雪が舞う名城レジデンス。' },
+    { id: 'alpine_chalet', name: 'アルプス雪見シャレー', icon: '🏔️', panel: 'p4', area: 'AREA 4', x: 4440, y: 1110, cost: 270000, sellLow: 315000, sellMid: 410000, sellHigh: 530000, desc: '暖炉と絶景ゲレンデを独り占め！' },
+    { id: 'oasis_palace', name: '砂漠のオアシス宮殿', icon: '🕌', panel: 'p4', area: 'AREA 4', x: 4440, y: 590, cost: 310000, sellLow: 360000, sellMid: 470000, sellHigh: 610000, desc: '噴水と黄金ドームが輝く砂漠の宝石！' },
+    { id: 'golden_palace', name: 'ヨーロッパ黄金宮殿', icon: '🏰', panel: 'p5', area: 'AREA 5', x: 2690, y: 415, cost: 360000, sellLow: 420000, sellMid: 550000, sellHigh: 710000, desc: '大庭園のある圧巻のロイヤル宮殿！' },
+    { id: 'metro_tower', name: '未来メトロポリスタワー', icon: '🏙️', panel: 'p5', area: 'AREA 5', x: 2690, y: 1065, cost: 410000, sellLow: 480000, sellMid: 620000, sellHigh: 800000, desc: '雲の上までそびえ立つ最先端超高層！' },
+    { id: 'sky_city', name: '軌道エレベーター天空シティ', icon: '🛸', panel: 'p6', area: 'AREA 6', x: 960, y: 1080, cost: 480000, sellLow: 560000, sellMid: 730000, sellHigh: 950000, desc: '宇宙に一番近い究極のマイホーム！' }
   ];
 
   // 9 Stock Certificates (linked to roulette numbers 1..9)
@@ -261,236 +240,343 @@ window.PBJData = (() => {
     { id: 't_atlantis', name: 'アトランティスの星盤', icon: '🌟', value: 180000, desc: '超古代文明が遺した幻の最高お宝！！' }
   ];
 
-  // Rich Polandball-flavored Classic Life Event Decks (45+ events)
+  // Rich Polandball-flavored Event Decks (expanded for 4-5x longer game!)
   const GOOD_EVENTS = [
-    { title: '世界博覧会が大盛況！', text: '自国のパビリオンが長蛇の列になり入場料収入ゲット！', delta: 40000, mood: 'happy' },
-    { title: 'クラウドファンディング成功！', text: 'ポーランドの宇宙打ち上げ計画に世界中から支援が殺到！', delta: 50000, mood: 'happy' },
-    { title: '国際グルメ大会で金賞！', text: '名物屋台が世界中でバズって観光客が激増した！', delta: 35000, mood: 'happy' },
-    { title: '新幹線・リニアの大型受注！', text: '隣国との鉄道建設契約が決まり、契約金をゲット！', delta: 45000, mood: 'happy' },
-    { title: 'SNS動画が1億回再生！', text: 'ご当地キャラのダンスが世界中で大流行！', delta: 30000, mood: 'happy' },
-    { title: '古代遺跡から金貨を発見！', text: '道路工事中に思いがけない歴史的お宝が出土した！', delta: 55000, mood: 'happy' },
-    { title: '特許ライセンスが売れた！', text: '自国の便利グッズが地球の裏側で大ヒット中！', delta: 40000, mood: 'happy' },
-    { title: 'オーロラ観光ツアー満席！', text: '季節外れの絶景ブームで予約が1年先まで埋まった！', delta: 35000, mood: 'happy' },
-    { title: '国際スポーツ大会で優勝！', text: '感動の逆転勝利で賞金と国民の笑顔をゲット！', delta: 50000, mood: 'happy' },
-    { title: '貿易黒字が過去最高！', text: '船積みした輸出コンテナが次々と高値で売れた！', delta: 45000, mood: 'happy' },
-    { title: 'レア鉱脈を引き当てた！', text: '山あいのボーリング調査で大鉱脈が見つかった！', delta: 60000, mood: 'happy' },
-    { title: '芸術フェスティバル大成功！', text: '世界中のファンがグッズを爆買いしていった！', delta: 30000, mood: 'happy' },
-    { title: 'クリーン発電の売電ボーナス！', text: '風車と太陽光がフル稼働して臨時収入を獲得！', delta: 35000, mood: 'happy' },
-    { title: '伝説のシェフが移住！', text: '街のレストラン街が一気に三つ星スポットへ！', delta: 40000, mood: 'happy' },
-    { title: '国際サミットの開催地に決定！', text: '会場運営と宿泊需要で街中が大にぎわい！', delta: 45000, mood: 'happy' },
-    { title: '海底ケーブル敷設の謝礼！', text: '通信ハブとして近隣諸国から使用料が振り込まれた！', delta: 40000, mood: 'happy' },
-    { title: 'ご当地スイーツが海外進出！', text: '空港のお土産コーナーで売り切れ続出！', delta: 25000, mood: 'happy' },
-    { title: '天文台が新惑星を発見！', text: '記念グッズと見学ツアーが飛ぶように売れた！', delta: 35000, mood: 'happy' },
-    { title: 'リサイクル事業が世界一に！', text: 'エコ表彰賞金を受け取りイメージも急上昇！', delta: 30000, mood: 'happy' },
-    { title: '大型クルーズ船が寄港！', text: '港町のお土産街に大勢の旅行客がやって来た！', delta: 30000, mood: 'happy' },
-    { title: '幻のコーヒー豆が大豊作！', text: 'オークションで過去最高額の入札が飛び出した！', delta: 40000, mood: 'happy' },
-    { title: '国境フリーマーケット大盛況！', text: 'みんなの笑顔と一緒に売上もしっかりアップ！', delta: 25000, mood: 'happy' },
-    { title: '宇宙写真集がベストセラー！', text: '地球をバックにした自撮りショットが大人気！', delta: 35000, mood: 'happy' },
-    { title: '姉妹都市からの友好ボーナス！', text: '長年の交流を記念して祝賀マネーを受け取った！', delta: 30000, mood: 'happy' }
+    { title: '世界博覧会が大盛況！', text: '自国のパビリオンが長蛇の列になり入場料収入ゲット！', delta: 40000 },
+    { title: 'クラウドファンディング成功！', text: 'ポーランドの宇宙打ち上げ計画に世界中から支援が殺到！', delta: 50000 },
+    { title: '国際グルメ大会で金賞！', text: '名物屋台が世界中でバズって観光客が激増した！', delta: 35000 },
+    { title: '新幹線・リニアの大型受注！', text: '隣国との鉄道建設契約が決まり、契約金をゲット！', delta: 45000 },
+    { title: 'SNS動画が1億回再生！', text: 'ご当地キャラのダンスが世界中で大流行！', delta: 30000 },
+    { title: '古代遺跡から金貨を発見！', text: '道路工事中に思いがけない歴史的お宝が出土した！', delta: 55000 },
+    { title: '特許ライセンスが売れた！', text: '自国の便利グッズが地球の裏側で大ヒット中！', delta: 40000 },
+    { title: 'オーロラ観光ツアー満席！', text: '季節外れの絶景ブームで予約が1年先まで埋まった！', delta: 35000 },
+    { title: '国際スポーツ大会で優勝！', text: '感動の逆転勝利で賞金と国民の笑顔をゲット！', delta: 50000 },
+    { title: '貿易黒字が過去最高！', text: '船積みした輸出コンテナが次々と高値で売れた！', delta: 45000 },
+    { title: 'レア鉱脈を引き当てた！', text: '山あいのボーリング調査で大鉱脈が見つかった！', delta: 60000 },
+    { title: '芸術フェスティバル大成功！', text: '世界中のファンがグッズを爆買いしていった！', delta: 30000 },
+    { title: 'クリーン発電の売電ボーナス！', text: '風車と太陽光がフル稼働して臨時収入を獲得！', delta: 35000 },
+    { title: '伝説のシェフが移住！', text: '街のレストラン街が一気に三つ星スポットへ！', delta: 40000 },
+    { title: '国際サミットの開催地に決定！', text: '会場運営と宿泊需要で街中が大にぎわい！', delta: 45000 },
+    { title: '海底ケーブル敷設の謝礼！', text: '通信ハブとして近隣諸国から使用料が振り込まれた！', delta: 40000 },
+    { title: 'ご当地スイーツが海外進出！', text: '空港のお土産コーナーで売り切れ続出！', delta: 25000 },
+    { title: '天文台が新惑星を発見！', text: '記念グッズと見学ツアーが飛ぶように売れた！', delta: 35000 },
+    { title: 'リサイクル事業が世界一に！', text: 'エコ表彰賞金を受け取りイメージも急上昇！', delta: 30000 },
+    { title: '大型クルーズ船が寄港！', text: '港町のお土産街に大勢の旅行客がやって来た！', delta: 30000 },
+    { title: '幻のコーヒー豆が大豊作！', text: 'オークションで過去最高額の入札が飛び出した！', delta: 40000 },
+    { title: '国境フリーマーケット大盛況！', text: 'みんなの笑顔と一緒に売上もしっかりアップ！', delta: 25000 },
+    { title: '宇宙写真集がベストセラー！', text: '地球をバックにした自撮りショットが大人気！', delta: 35000 },
+    { title: '姉妹都市からの友好ボーナス！', text: '長年の交流を記念して祝賀マネーを受け取った！', delta: 30000 },
+    { title: 'ご当地温泉が大ブレイク！', text: '世界中の疲労困憊リーダーたちが連日予約殺到！', delta: 45000 },
+    { title: 'AI翻訳メガネが大ヒット！', text: 'どんな言葉も一瞬で分かり国際ビジネスが加速！', delta: 55000 },
+    { title: '世界アニメ映画祭でグランプリ！', text: '関連グッズが各国ショップで完売ラッシュ！', delta: 50000 },
+    { title: '砂漠の太陽光ファーム完成！', text: '隣国への送電チャージで安定収入を得た！', delta: 40000 },
+    { title: '黄金のチーズ祭り大盛況！', text: '試食コーナーに2時間待ちの行列ができた！', delta: 30000 },
+    { title: '宇宙ゴミ回収プロジェクト報酬！', text: '軌道上をピカピカにして感謝状と賞金GET！', delta: 65000 }
   ];
 
   const HAPPENING_EVENTS = [
-    { title: '国際会議に寝坊した！', text: '時差ボケでお弁当代と再予約費を払うことに…。', delta: -20000, mood: 'hurt' },
-    { title: '巨大トイレ詰まり騒動！', text: '緊急配管メンテナンスで高額な修理費が発生！', delta: -25000, mood: 'hurt' },
-    { title: '高速鉄道が雪で運休！', text: '振替輸送のチャーターバスを手配するハメに…。', delta: -20000, mood: 'hurt' },
-    { title: '試作ロケットが畑に着地！', text: '農家のおじさんに謝罪してスイカ畑を弁償した。', delta: -35000, mood: 'hurt' },
-    { title: '国際税金タイム！', text: '豪華なインフラ維持のため特別税を納付する。', delta: -30000, mood: 'hurt' },
-    { title: 'お土産を買いすぎた！', text: '空港の超過手荷物料金がまさかの大出費！', delta: -15000, mood: 'hurt' },
-    { title: '看板タワーが強風でグラリ！', text: '念のため補強工事を行って安全を確保した。', delta: -25000, mood: 'hurt' },
-    { title: '迷子になって国境を3回通過！', text: 'ガソリン代と通行料がじわじわ効いてくる…。', delta: -20000, mood: 'hurt' },
-    { title: '輸出コンテナの鍵を紛失！', text: '専門の鍵屋さんに国際便で飛んできてもらった。', delta: -25000, mood: 'hurt' },
-    { title: '花火大会でやりすぎた！', text: '予定より3倍打ち上げてしまい予算オーバー！', delta: -30000, mood: 'hurt' },
-    { title: '関税トラブル発生！', text: '書類にハンコが1つ足りず手続き料を追加支払い。', delta: -20000, mood: 'hurt' },
-    { title: '探検カートがパンク！', text: '高級スポーツタイヤに交換してピットアウト。', delta: -15000, mood: 'hurt' },
-    { title: '豪華ランチで割り勘負け！', text: '勢いで「ここは任せて！」と言ってしまった…。', delta: -20000, mood: 'hurt' },
-    { title: '天候不良でイベント延期！', text: 'ステージ設営費のキャンセル料が発生した。', delta: -30000, mood: 'hurt' },
-    { title: '衛星通信がハムスターに噛まれた！', text: 'まさかの回線トラブルで緊急復旧費を支払い。', delta: -25000, mood: 'hurt' },
-    { title: '大雪の除雪費用が急増！', text: '総出で雪かきをしてなんとか道路が開通！', delta: -20000, mood: 'hurt' },
-    { title: '外交ギフトを間違えて発注！', text: '巨大チーズが100個届いてしまい大慌て！', delta: -25000, mood: 'hurt' },
-    { title: '急な為替変動！', text: '輸入パーツが値上がりして追加コストが発生。', delta: -30000, mood: 'hurt' }
+    { title: '国際会議に寝坊した！', text: '時差ボケでお弁当代と再予約費を払うことに…。', delta: -20000 },
+    { title: '巨大トイレ詰まり騒動！', text: '緊急配管メンテナンスで高額な修理費が発生！', delta: -25000 },
+    { title: '高速鉄道が雪で運休！', text: '振替輸送のチャーターバスを手配するハメに…。', delta: -20000 },
+    { title: '試作ロケットが畑に着地！', text: '農家のおじさんに謝罪してスイカ畑を弁償した。', delta: -35000 },
+    { title: '国際税金タイム！', text: '豪華なインフラ維持のため特別税を納付する。', delta: -30000 },
+    { title: 'お土産を買いすぎた！', text: '空港の超過手荷物料金がまさかの大出費！', delta: -15000 },
+    { title: '看板タワーが強風でグラリ！', text: '念のため補強工事を行って安全を確保した。', delta: -25000 },
+    { title: '迷子になって国境を3回通過！', text: 'ガソリン代と通行料がじわじわ効いてくる…。', delta: -20000 },
+    { title: '輸出コンテナの鍵を紛失！', text: '専門の鍵屋さんに国際便で飛んできてもらった。', delta: -25000 },
+    { title: '花火大会でやりすぎた！', text: '予定より3倍打ち上げてしまい予算オーバー！', delta: -30000 },
+    { title: '関税トラブル発生！', text: '書類にハンコが1つ足りず手続き料を追加支払い。', delta: -20000 },
+    { title: '探検カートがパンク！', text: '高級スポーツタイヤに交換してピットアウト。', delta: -15000 },
+    { title: '豪華ランチで割り勘負け！', text: '勢いで「ここは任せて！」と言ってしまった…。', delta: -20000 },
+    { title: '天候不良でイベント延期！', text: 'ステージ設営費のキャンセル料が発生した。', delta: -30000 },
+    { title: '衛星通信がハムスターに噛まれた！', text: 'まさかの回線トラブルで緊急復旧費を支払い。', delta: -25000 },
+    { title: '大雪の除雪費用が急増！', text: '総出で雪かきをしてなんとか道路が開通！', delta: -20000 },
+    { title: '外交ギフトを間違えて発注！', text: '巨大チーズが100個届いてしまい大慌て！', delta: -25000 },
+    { title: '急な為替変動！', text: '輸入パーツが値上がりして追加コストが発生。', delta: -30000 },
+    { title: 'マスコット着ぐるみが風船で飛んだ！', text: 'ヘリコプターで捜索して無事回収したが痛い出費。', delta: -25000 },
+    { title: '火山灰で洗車祭り！', text: '街中の車とビルをまるごとピカピカに洗浄した。', delta: -20000 },
+    { title: '宇宙食の試作品が不評…！', text: '味の改良ラボに追加開発費を投入した。', delta: -35000 },
+    { title: '橋の補修クラウドファンディング出資！', text: '安全第一！気持ちよく修理費を負担した。', delta: -20000 }
   ];
 
   const HIGH_RISK_EVENTS = [
-    { title: '黄金油田ブーム到来！', text: '投資ファンドが10倍近くに跳ね上がった！', delta: 95000, mood: 'happy' },
-    { title: '世界IT株が急上昇！', text: '見事なタイミングで利益確定に成功！', delta: 80000, mood: 'happy' },
-    { title: '暗号通貨が急落…！', text: 'ちょっと攻めすぎて冷や汗をかいた…。', delta: -55000, mood: 'hurt' },
-    { title: '豪華カジノホテル建設成功！', text: '世界中のVIPから手数料がチャリンチャリン！', delta: 85000, mood: 'happy' },
-    { title: '大口スポンサーが撤退！', text: 'プロジェクト立て直し資金を緊急投入…。', delta: -50000, mood: 'hurt' },
-    { title: '国債オークション大勝利！', text: '抜群の信用力で大口のプレミアム収入を獲得！', delta: 70000, mood: 'happy' },
-    { title: 'メガ合併が大成功！', text: '相乗効果でグループ全体の収益が爆増！', delta: 90000, mood: 'happy' },
-    { title: '投資先がまさかのペンギン島！', text: '可愛かったけど収益はゼロだった…。', delta: -40000, mood: 'hurt' }
+    { title: '黄金油田ブーム到来！', text: '投資ファンドが10倍近くに跳ね上がった！', delta: 95000 },
+    { title: '世界IT株が急上昇！', text: '見事なタイミングで利益確定に成功！', delta: 80000 },
+    { title: '暗号通貨が急落…！', text: 'ちょっと攻めすぎて冷や汗をかいた…。', delta: -55000 },
+    { title: '豪華カジノホテル建設成功！', text: '世界中のVIPから手数料がチャリンチャリン！', delta: 85000 },
+    { title: '大口スポンサーが撤退！', text: 'プロジェクト立て直し資金を緊急投入…。', delta: -50000 },
+    { title: '国債オークション大勝利！', text: '抜群の信用力で大口のプレミアム収入を獲得！', delta: 70000 },
+    { title: 'メガ合併が大成功！', text: '相乗効果でグループ全体の収益が爆増！', delta: 90000 },
+    { title: '投資先がまさかのペンギン島！', text: '可愛かったけど収益はゼロだった…。', delta: -40000 }
   ];
 
-  // Route metadata for Branch 1 (Start) & Branch 2 (Mid)
+  // Three 3-way branch option sets!
   const START_BRANCH_OPTIONS = [
-    {
-      id: 'research',
-      nextTileId: 'r1a_1',
-      title: '先端研究コース',
-      badge: '高収入・ハイテク',
-      icon: '🎓',
-      color: '#2563eb',
-      costText: '研究費 -$40,000',
-      desc: '研究費を払って最先端ラボへ！空飛ぶ車・AI・月面リゾートなど超高収入の国家施策から選べる！'
-    },
-    {
-      id: 'industry',
-      nextTileId: 'r1b_1',
-      title: '即戦力・産業コース',
-      badge: '堅実・即給料日',
-      icon: '💼',
-      color: '#ea580c',
-      costText: '初期費用 $0',
-      desc: 'すぐ国家施策を決めて出発！早いタイミングで給料日を通過できる安定した王道コース。'
-    },
-    {
-      id: 'frontier',
-      nextTileId: 'r1c_1',
-      title: '秘境開拓コース',
-      badge: 'お宝＆仲間豊富',
-      icon: '🧭',
-      color: '#0d9488',
-      costText: '初期費用 $0',
-      desc: '大海原と渓谷を行くロマンルート！お宝カードや仲間加入マスが多く、終盤の大逆転が狙える！'
-    }
+    { id: 'research', nextTileId: 'r1a_0', title: '先端研究コース', badge: '高収入・ハイテク', icon: '🎓', color: '#2563eb', costText: '研究費 -$40,000', desc: '研究費を払って最先端ラボへ！空飛ぶ車・AI・月面リゾートなど超高収入の国家施策から選べる！' },
+    { id: 'industry', nextTileId: 'r1b_0', title: '即戦力・産業コース', badge: '堅実・即給料日', icon: '💼', color: '#ea580c', costText: '初期費用 $0', desc: 'すぐ国家施策を決めて出発！早いタイミングで給料日を通過できる安定した王道コース。' },
+    { id: 'frontier', nextTileId: 'r1c_0', title: '秘境開拓コース', badge: 'お宝＆仲間豊富', icon: '🧭', color: '#0d9488', costText: '初期費用 $0', desc: '大海原と渓谷を行くロマンルート！お宝カードや仲間加入マスが多く、大逆転が狙える！' }
   ];
 
   const MID_BRANCH_OPTIONS = [
-    {
-      id: 'metro',
-      nextTileId: 'r2a_1',
-      title: '安定の都コース',
-      badge: '給料日×2・仲間豊富',
-      icon: '🏙️',
-      color: '#2563eb',
-      costText: '堅実ルート',
-      desc: '給料日が2回あり、仲間加入や施策ランクアップも狙える王道の安定コース！'
-    },
-    {
-      id: 'money',
-      nextTileId: 'r2b_1',
-      title: '夢のマネー・投資コース',
-      badge: '配当2倍・大勝負',
-      icon: '🎰',
-      color: '#d97706',
-      costText: 'ハイリスク・ハイリターン',
-      desc: '株の特別配当や1〜10ルーレット大勝負が待ち受ける！一攫千金を狙うチャレンジャー向け！'
-    },
-    {
-      id: 'expedition',
-      nextTileId: 'r2c_1',
-      title: '世界の秘境・お宝探検コース',
-      badge: '希少お宝・仲間2人',
-      icon: '🏝️',
-      color: '#059669',
-      costText: '冒険ルート',
-      desc: '火山と古代神殿をめぐる秘境ロード！お宝×2＆仲間ダブル加入＆施策昇格のチャンス満載！'
+    { id: 'metro', nextTileId: 'r2a_0', title: '安定の都コース', badge: '給料日×3・仲間豊富', icon: '🏙️', color: '#2563eb', costText: '堅実ルート', desc: '給料日と仲間加入マスが豊富で、着実に資産と絆を積み上げられる王道ルート！' },
+    { id: 'money', nextTileId: 'r2b_0', title: '夢のマネー・投資コース', badge: '配当2倍・大勝負', icon: '🎰', color: '#d97706', costText: 'ハイリスク・ハイリターン', desc: '株の特別配当や1〜10ルーレット大勝負が待ち受ける！一攫千金を狙うチャレンジャー向け！' },
+    { id: 'expedition', nextTileId: 'r2c_0', title: '世界の秘境・お宝探検コース', badge: '希少お宝×3・仲間+2', icon: '🏝️', color: '#059669', costText: '冒険ルート', desc: '火山と古代神殿をめぐる秘境ロード！お宝・仲間ダブル加入・施策昇格のチャンス満載！' }
+  ];
+
+  const LATE_BRANCH_OPTIONS = [
+    { id: 'space', nextTileId: 'r3a_0', title: '宇宙開発コース', badge: '給料日×3・超お宝', icon: '🚀', color: '#4f46e5', costText: 'エリート終盤路', desc: 'ついに軌道エレベーターへ！高収入と宇宙のお宝カードで資産を一気に伸ばす！' },
+    { id: 'festival', nextTileId: 'r3b_0', title: '世界万博＆仲間コース', badge: '仲間ダブル×2・堅実', icon: '🎡', color: '#db2777', costText: '絆ボーナス特化', desc: '世界中から仲間が大集結！ゴール時の絆ボーナスを爆発させたいならこの道！' },
+    { id: 'jackpot', nextTileId: 'r3c_0', title: '大逆転ドリームコース', badge: '大勝負×3・配当2倍', icon: '🎲', color: '#d97706', costText: '大波乱コース', desc: '終盤のルーレット大勝負が3連発！ビリからの大逆転ドラマが待っている！' }
+  ];
+
+  // Uniform arc-length polyline sampler to build crisp, evenly spaced roads
+  function samplePolyline(waypoints, count) {
+    const segs = [];
+    let total = 0;
+    for (let i = 0; i < waypoints.length - 1; i++) {
+      const [x1, y1] = waypoints[i];
+      const [x2, y2] = waypoints[i + 1];
+      const len = Math.hypot(x2 - x1, y2 - y1);
+      segs.push({ x1, y1, x2, y2, len, acc: total });
+      total += len;
     }
-  ];
+    const pts = [];
+    for (let k = 0; k < count; k++) {
+      const d = count === 1 ? 0 : (k / (count - 1)) * total;
+      let seg = segs[segs.length - 1];
+      for (const s of segs) {
+        if (d <= s.acc + s.len) { seg = s; break; }
+      }
+      const t = seg.len > 0 ? Math.max(0, Math.min(1, (d - seg.acc) / seg.len)) : 0;
+      pts.push({
+        x: Math.round(seg.x1 + (seg.x2 - seg.x1) * t),
+        y: Math.round(seg.y1 + (seg.y2 - seg.y1) * t)
+      });
+    }
+    return pts;
+  }
 
-  // Build clean, non-overlapping 2400x1600 board graph (95 tiles total)
-  const rawTiles = [
-    // START (Branch 1 3-way split!)
-    { id: 'start', x: 185, y: 1365, type: 'start', label: 'START', sublabel: '3ルート分岐', region: 'start', next: ['r1a_1', 'r1b_1', 'r1c_1'], branchOptions: START_BRANCH_OPTIONS },
+  const DEFAULT_TILE_META = {
+    good: { label: 'イベント', sublabel: 'グッド' },
+    happening: { label: 'ハプニング', sublabel: 'アクシデント' },
+    high_risk: { label: '投資案件', sublabel: 'ハイリスク' },
+    payday: { label: '給料日', sublabel: 'PAYDAY' },
+    ally: { label: '仲間+1', sublabel: 'メンバー加入' },
+    ally_double: { label: '仲間+2!', sublabel: 'ダブル加入' },
+    treasure: { label: 'お宝発見', sublabel: '秘宝カード' },
+    policy_upgrade: { label: '施策昇格', sublabel: 'ランクUP!' },
+    stock_shop: { label: '株購入', sublabel: '証券窓口' },
+    stock_div_2x: { label: '配当2倍', sublabel: '株ボーナス' },
+    roulette_gamble: { label: '大勝負', sublabel: 'ルーレット' },
+    house_shop: { label: '不動産窓口', sublabel: '拠点購入可' },
+    stop_policy: { label: 'STOP', sublabel: '国家施策決定' },
+    stop_partner: { label: 'STOP', sublabel: '相棒と出会う' },
+    stop_house: { label: 'STOP', sublabel: '拠点展示場' },
+    stop_policy_change: { label: 'STOP', sublabel: '昇格or変更' },
+    stop_split2: { label: 'STOP', sublabel: '第2の3分岐' },
+    stop_split3: { label: 'STOP', sublabel: '第3の3分岐' }
+  };
 
-    // --- Branch 1A: Research Course (10 tiles, upper-left arc) ---
-    { id: 'r1a_1', x: 155, y: 1225, type: 'good', label: '研究開始', sublabel: 'ラボ見学', region: 'research', next: ['r1a_2'] },
-    { id: 'r1a_2', x: 145, y: 1090, type: 'good', label: '論文発表', sublabel: 'ボーナス', region: 'research', next: ['r1a_3'] },
-    { id: 'r1a_3', x: 150, y: 955, type: 'happening', label: '実験失敗', sublabel: 'ハプニング', region: 'research', next: ['r1a_4'] },
-    { id: 'r1a_4', x: 165, y: 820, type: 'ally', label: '仲間+1', sublabel: '研究助手', region: 'research', next: ['r1a_5'] },
-    { id: 'r1a_5', x: 195, y: 685, type: 'good', label: '学会表彰', sublabel: 'イベント', region: 'research', next: ['r1a_6'] },
-    { id: 'r1a_6', x: 255, y: 560, type: 'treasure', label: 'お宝発見', sublabel: '特許試作', region: 'research', next: ['r1a_7'] },
-    { id: 'r1a_7', x: 350, y: 460, type: 'happening', label: '機材故障', sublabel: 'ハプニング', region: 'research', next: ['r1a_8'] },
-    { id: 'r1a_8', x: 475, y: 390, type: 'good', label: '助成金', sublabel: 'イベント', region: 'research', next: ['r1a_9'] },
-    { id: 'r1a_9', x: 615, y: 365, type: 'stop_policy', course: 'research', label: 'STOP', sublabel: '先端施策決定', region: 'research', next: ['r1a_10'] },
-    { id: 'r1a_10', x: 750, y: 370, type: 'payday', label: '給料日', sublabel: 'PAYDAY', region: 'research', next: ['r1a_11'] },
-    { id: 'r1a_11', x: 855, y: 425, type: 'good', label: '特許取得', sublabel: 'イベント', region: 'research', next: ['merge_1'] },
+  const rawTiles = [];
+  function addChain(prefix, waypoints, specs, region, nextTargetId) {
+    const pts = samplePolyline(waypoints, specs.length);
+    for (let i = 0; i < specs.length; i++) {
+      const sp = typeof specs[i] === 'string' ? { type: specs[i] } : specs[i];
+      const def = DEFAULT_TILE_META[sp.type] || { label: 'イベント', sublabel: '' };
+      const id = sp.id || `${prefix}_${i}`;
+      const nextId = i < specs.length - 1
+        ? (specs[i + 1].id || `${prefix}_${i + 1}`)
+        : nextTargetId;
+      rawTiles.push({
+        id,
+        x: pts[i].x,
+        y: pts[i].y,
+        type: sp.type,
+        course: sp.course || null,
+        label: sp.label || def.label,
+        sublabel: sp.sublabel || def.sublabel,
+        region,
+        next: sp.next || (nextId ? [nextId] : []),
+        branchOptions: sp.branchOptions || null
+      });
+    }
+    return specs[0].id || `${prefix}_0`;
+  }
 
-    // --- Branch 1B: Industry Course (9 tiles, middle-left inner arc around roulette well) ---
-    { id: 'r1b_1', x: 285, y: 1265, type: 'stop_policy', course: 'industry', label: 'STOP', sublabel: '産業施策決定', region: 'industry', next: ['r1b_2'] },
-    { id: 'r1b_2', x: 335, y: 1135, type: 'payday', label: '給料日', sublabel: 'PAYDAY', region: 'industry', next: ['r1b_3'] },
-    { id: 'r1b_3', x: 355, y: 1000, type: 'good', label: '初出荷！', sublabel: 'イベント', region: 'industry', next: ['r1b_4'] },
-    { id: 'r1b_4', x: 355, y: 865, type: 'happening', label: '渋滞遅延', sublabel: 'ハプニング', region: 'industry', next: ['r1b_5'] },
-    { id: 'r1b_5', x: 365, y: 730, type: 'ally', label: '仲間+1', sublabel: '技術協力', region: 'industry', next: ['r1b_6'] },
-    { id: 'r1b_6', x: 405, y: 600, type: 'payday', label: '給料日', sublabel: 'PAYDAY', region: 'industry', next: ['r1b_7'] },
-    { id: 'r1b_7', x: 495, y: 505, type: 'good', label: '好景気', sublabel: 'イベント', region: 'industry', next: ['r1b_8'] },
-    { id: 'r1b_8', x: 630, y: 480, type: 'stock_shop', label: '株購入', sublabel: '証券窓口', region: 'industry', next: ['r1b_9'] },
-    { id: 'r1b_9', x: 770, y: 495, type: 'good', label: '販路拡大', sublabel: 'イベント', region: 'industry', next: ['merge_1'] },
+  // ---- START (Panel 1 bottom-left) ----
+  rawTiles.push({
+    id: 'start', x: 220, y: 2765, type: 'start', label: 'START', sublabel: '3ルート分岐',
+    region: 'p1', next: ['r1a_0', 'r1b_0', 'r1c_0'], branchOptions: START_BRANCH_OPTIONS
+  });
 
-    // --- Branch 1C: Frontier Course (10 tiles, lower arc & right side of roulette) ---
-    { id: 'r1c_1', x: 325, y: 1405, type: 'stop_policy', course: 'frontier', label: 'STOP', sublabel: '開拓施策決定', region: 'frontier', next: ['r1c_2'] },
-    { id: 'r1c_2', x: 465, y: 1425, type: 'treasure', label: 'お宝発見', sublabel: '秘境カード', region: 'frontier', next: ['r1c_3'] },
-    { id: 'r1c_3', x: 605, y: 1425, type: 'ally', label: '仲間+1', sublabel: '探検隊加入', region: 'frontier', next: ['r1c_4'] },
-    { id: 'r1c_4', x: 745, y: 1405, type: 'good', label: '新発見', sublabel: 'イベント', region: 'frontier', onBridge: true, next: ['r1c_5'] },
-    { id: 'r1c_5', x: 880, y: 1350, type: 'payday', label: '給料日', sublabel: 'PAYDAY', region: 'frontier', next: ['r1c_6'] },
-    { id: 'r1c_6', x: 985, y: 1245, type: 'happening', label: '嵐の航海', sublabel: 'ハプニング', region: 'frontier', next: ['r1c_7'] },
-    { id: 'r1c_7', x: 1030, y: 1110, type: 'treasure', label: 'お宝発見', sublabel: '古代の秘宝', region: 'frontier', next: ['r1c_8'] },
-    { id: 'r1c_8', x: 1035, y: 970, type: 'good', label: '秘境バズ', sublabel: 'イベント', region: 'frontier', next: ['r1c_9'] },
-    { id: 'r1c_9', x: 1015, y: 830, type: 'ally', label: '仲間+1', sublabel: '現地ガイド', region: 'frontier', next: ['r1c_10'] },
-    { id: 'r1c_10', x: 990, y: 690, type: 'payday', label: '給料日', sublabel: 'PAYDAY', region: 'frontier', next: ['merge_1'] },
+  // ---- BRANCH 1 (Panel 1 — 3 lanes converging at merge_1) ----
+  // 1A: Research (outer left & top arc, 23 tiles)
+  addChain('r1a',
+    [[200, 2610], [200, 1720], [1565, 1720]],
+    [
+      { type: 'good', label: '研究開始', sublabel: 'ラボ見学' }, 'good', 'happening', 'ally', 'good',
+      'treasure', 'happening', 'good', 'policy_upgrade', 'good',
+      'happening', 'ally', 'good', 'stock_shop',
+      { type: 'stop_policy', course: 'research', label: 'STOP', sublabel: '先端施策決定' },
+      'payday', 'good', 'treasure', 'happening', 'good', 'ally', 'payday', 'good'
+    ],
+    'p1', 'merge_1'
+  );
 
-    // --- Central Spine (11 tiles across center fold) ---
-    { id: 'merge_1', x: 915, y: 515, type: 'good', label: '合流広場', sublabel: '旅の節目', region: 'central', next: ['c_1'] },
-    { id: 'c_1', x: 1045, y: 530, type: 'good', label: '国際交流', sublabel: 'イベント', region: 'central', next: ['c_2'] },
-    { id: 'c_2', x: 1180, y: 555, type: 'payday', label: '給料日', sublabel: 'PAYDAY', region: 'central', next: ['stop_partner'] },
-    { id: 'stop_partner', x: 1315, y: 585, type: 'stop_partner', label: 'STOP', sublabel: '相棒と出会う', region: 'central', next: ['c_4'] },
-    { id: 'c_4', x: 1410, y: 685, type: 'good', label: '祝賀会', sublabel: 'イベント', region: 'central', next: ['c_5'] },
-    { id: 'c_5', x: 1435, y: 820, type: 'ally', label: '仲間+1', sublabel: '旅の仲間', region: 'central', next: ['c_6'] },
-    { id: 'c_6', x: 1385, y: 950, type: 'happening', label: '急な出費', sublabel: 'ハプニング', region: 'central', next: ['c_7'] },
-    { id: 'c_7', x: 1280, y: 1045, type: 'policy_upgrade', label: '施策昇格', sublabel: 'ランクUP!', region: 'central', next: ['c_8'] },
-    { id: 'c_8', x: 1215, y: 1165, type: 'stock_shop', label: '株購入', sublabel: '証券取引所', region: 'central', next: ['stop_house'] },
-    { id: 'stop_house', x: 1265, y: 1295, type: 'stop_house', label: 'STOP', sublabel: '拠点購入！', region: 'central', next: ['split_2'] },
-    { id: 'split_2', x: 1405, y: 1315, type: 'stop_split2', label: 'STOP', sublabel: '3ルート分岐', region: 'central', next: ['r2a_1', 'r2b_1', 'r2c_1'], branchOptions: MID_BRANCH_OPTIONS },
+  // 1B: Industry (inner arc weaving around Roulette Well, 22 tiles)
+  addChain('r1b',
+    [[340, 2645], [395, 1930], [1405, 1930], [1575, 1845]],
+    [
+      { type: 'stop_policy', course: 'industry', label: 'STOP', sublabel: '産業施策決定' },
+      'payday', 'good', 'happening', 'ally', 'payday', 'good', 'stock_shop', 'happening', 'good',
+      'payday', 'policy_upgrade', 'good', 'house_shop', 'ally', 'happening', 'good', 'treasure',
+      'payday', 'good', 'happening', 'good'
+    ],
+    'p1', 'merge_1'
+  );
 
-    // --- Branch 2A: Metro Course (11 tiles — 安定の都コース) ---
-    { id: 'r2a_1', x: 1495, y: 1205, type: 'good', label: '都心入り', sublabel: 'イベント', region: 'metro', next: ['r2a_2'] },
-    { id: 'r2a_2', x: 1555, y: 1075, type: 'payday', label: '給料日', sublabel: 'PAYDAY', region: 'metro', next: ['r2a_3'] },
-    { id: 'r2a_3', x: 1580, y: 935, type: 'ally', label: '仲間+1', sublabel: '新メンバー', region: 'metro', next: ['r2a_4'] },
-    { id: 'r2a_4', x: 1585, y: 795, type: 'good', label: '万博特需', sublabel: 'イベント', region: 'metro', next: ['r2a_5'] },
-    { id: 'r2a_5', x: 1585, y: 655, type: 'policy_upgrade', label: '施策昇格', sublabel: 'ランクUP!', region: 'metro', next: ['r2a_6'] },
-    { id: 'r2a_6', x: 1590, y: 515, type: 'happening', label: '都市税', sublabel: 'ハプニング', region: 'metro', next: ['r2a_7'] },
-    { id: 'r2a_7', x: 1650, y: 395, type: 'payday', label: '給料日', sublabel: 'PAYDAY', region: 'metro', next: ['r2a_8'] },
-    { id: 'r2a_8', x: 1775, y: 345, type: 'ally', label: '仲間+1', sublabel: '外交使節', region: 'metro', next: ['r2a_9'] },
-    { id: 'r2a_9', x: 1915, y: 350, type: 'good', label: '文化交流', sublabel: 'イベント', region: 'metro', next: ['r2a_10'] },
-    { id: 'r2a_10', x: 2045, y: 390, type: 'stock_shop', label: '株購入', sublabel: '証券窓口', region: 'metro', next: ['merge_2'] },
+  // 1C: Frontier (bottom & right outer arc, 23 tiles)
+  addChain('r1c',
+    [[390, 2770], [1590, 2770], [1690, 2670], [1690, 1945]],
+    [
+      { type: 'stop_policy', course: 'frontier', label: 'STOP', sublabel: '開拓施策決定' },
+      'treasure', 'ally', 'good', 'payday', 'happening', 'treasure', 'good', 'ally', 'payday',
+      'happening', 'good', 'treasure', 'house_shop', 'ally', 'good', 'payday', 'happening',
+      'good', 'policy_upgrade', 'treasure', 'good', 'payday'
+    ],
+    'p1', 'merge_1'
+  );
 
-    // --- Branch 2B: Money Course (10 tiles — 夢のマネー・投資コース) ---
-    { id: 'r2b_1', x: 1545, y: 1295, type: 'stock_shop', label: '株購入', sublabel: '投資エリア', region: 'money', next: ['r2b_2'] },
-    { id: 'r2b_2', x: 1675, y: 1235, type: 'stock_div_2x', label: '配当2倍', sublabel: '株ボーナス', region: 'money', next: ['r2b_3'] },
-    { id: 'r2b_3', x: 1745, y: 1110, type: 'roulette_gamble', label: '大勝負', sublabel: 'ルーレット', region: 'money', next: ['r2b_4'] },
-    { id: 'r2b_4', x: 1765, y: 970, type: 'high_risk', label: '投資案件', sublabel: 'ハイリスク', region: 'money', next: ['r2b_5'] },
-    { id: 'r2b_5', x: 1770, y: 830, type: 'payday', label: '給料日', sublabel: 'PAYDAY', region: 'money', next: ['r2b_6'] },
-    { id: 'r2b_6', x: 1795, y: 690, type: 'high_risk', label: '相場の波', sublabel: 'ハイリスク', region: 'money', next: ['r2b_7'] },
-    { id: 'r2b_7', x: 1875, y: 580, type: 'stock_div_2x', label: '配当2倍', sublabel: '株ボーナス', region: 'money', next: ['r2b_8'] },
-    { id: 'r2b_8', x: 2005, y: 545, type: 'roulette_gamble', label: '大勝負', sublabel: 'ルーレット', region: 'money', next: ['r2b_9'] },
-    { id: 'r2b_9', x: 2110, y: 575, type: 'stop_policy_change', label: 'STOP', sublabel: '昇格or変更', region: 'money', next: ['merge_2'] },
+  // ---- SPINE 1 (Panel 2 — 34 tiles S-curve from merge_1 into Panel 3 split_2) ----
+  addChain('s1',
+    [[1715, 1785], [3380, 1785], [3380, 2195], [2020, 2195], [2020, 2675], [3295, 2675]],
+    [
+      { id: 'merge_1', type: 'good', label: '合流広場', sublabel: 'AREA 2へ' },
+      'good', 'payday', 'happening', 'good',
+      { id: 'stop_partner', type: 'stop_partner', label: 'STOP', sublabel: '相棒と出会う' },
+      'good', 'ally', 'payday', 'happening', 'stock_shop', 'treasure', 'good', 'policy_upgrade',
+      'payday', 'happening', 'good', 'ally',
+      { id: 'stop_house_1', type: 'stop_house', label: 'STOP', sublabel: '第1不動産' },
+      'good', 'payday', 'happening', 'roulette_gamble', 'good', 'stock_div_2x', 'ally', 'treasure',
+      'happening', 'payday', 'policy_upgrade', 'good', 'house_shop', 'good', 'payday'
+    ],
+    'p2', 'split_2'
+  );
 
-    // --- Branch 2C: Expedition Course (12 tiles — 世界の秘境・お宝探検コース) ---
-    { id: 'r2c_1', x: 1515, y: 1410, type: 'treasure', label: 'お宝発見', sublabel: '秘宝ゲット', region: 'expedition', next: ['r2c_2'] },
-    { id: 'r2c_2', x: 1655, y: 1445, type: 'good', label: '絶景発見', sublabel: 'イベント', region: 'expedition', next: ['r2c_3'] },
-    { id: 'r2c_3', x: 1800, y: 1445, type: 'ally_double', label: '仲間+2!', sublabel: 'ダブル加入', region: 'expedition', next: ['r2c_4'] },
-    { id: 'r2c_4', x: 1945, y: 1415, type: 'happening', label: '火山灰', sublabel: 'ハプニング', region: 'expedition', next: ['r2c_5'] },
-    { id: 'r2c_5', x: 2080, y: 1345, type: 'treasure', label: 'お宝発見', sublabel: '伝説の秘宝', region: 'expedition', next: ['r2c_6'] },
-    { id: 'r2c_6', x: 2175, y: 1230, type: 'payday', label: '給料日', sublabel: 'PAYDAY', region: 'expedition', onBridge: true, next: ['r2c_7'] },
-    { id: 'r2c_7', x: 2225, y: 1095, type: 'good', label: '神殿探査', sublabel: 'イベント', region: 'expedition', next: ['r2c_8'] },
-    { id: 'r2c_8', x: 2245, y: 955, type: 'policy_upgrade', label: '施策昇格', sublabel: 'ランクUP!', region: 'expedition', next: ['r2c_9'] },
-    { id: 'r2c_9', x: 2250, y: 815, type: 'happening', label: '密林迷子', sublabel: 'ハプニング', region: 'expedition', next: ['r2c_10'] },
-    { id: 'r2c_10', x: 2240, y: 675, type: 'treasure', label: 'お宝発見', sublabel: '古代遺産', region: 'expedition', next: ['r2c_11'] },
-    { id: 'r2c_11', x: 2225, y: 545, type: 'ally', label: '仲間+1', sublabel: '秘境の勇者', region: 'expedition', next: ['merge_2'] },
+  // ---- SPLIT 2 (Panel 2 right exit into Panel 3!) ----
+  rawTiles.push({
+    id: 'split_2', x: 3440, y: 2675, type: 'stop_split2', label: 'STOP', sublabel: '第2の3分岐',
+    region: 'p2', next: ['r2a_0', 'r2b_0', 'r2c_0'], branchOptions: MID_BRANCH_OPTIONS
+  });
 
-    // --- Final Golden Highway Sprint (10 tiles across the top into Millionaire's Hill!) ---
-    { id: 'merge_2', x: 2165, y: 430, type: 'stop_policy_change', label: 'STOP', sublabel: '昇格or変更', region: 'final', next: ['f_1'] },
-    { id: 'f_1', x: 2120, y: 295, type: 'payday', label: '最終給料', sublabel: 'PAYDAY', region: 'final', next: ['f_2'] },
-    { id: 'f_2', x: 2010, y: 205, type: 'good', label: '栄光の道', sublabel: 'イベント', region: 'final', next: ['f_3'] },
-    { id: 'f_3', x: 1870, y: 175, type: 'stock_div_2x', label: '配当2倍', sublabel: '株ボーナス', region: 'final', next: ['f_4'] },
-    { id: 'f_4', x: 1730, y: 175, type: 'happening', label: '大波乱', sublabel: 'ハプニング', region: 'final', next: ['f_5'] },
-    { id: 'f_5', x: 1590, y: 180, type: 'policy_upgrade', label: '施策昇格', sublabel: 'ランクUP!', region: 'final', next: ['f_6'] },
-    { id: 'f_6', x: 1450, y: 185, type: 'treasure', label: 'お宝発見', sublabel: '黄金の箱', region: 'final', next: ['f_7'] },
-    { id: 'f_7', x: 1310, y: 185, type: 'roulette_gamble', label: '逆転勝負', sublabel: 'ルーレット', region: 'final', onBridge: true, next: ['f_8'] },
-    { id: 'f_8', x: 1170, y: 185, type: 'good', label: '歓喜の橋', sublabel: 'イベント', region: 'final', onBridge: true, next: ['f_9'] },
-    { id: 'f_9', x: 1030, y: 195, type: 'ally', label: '仲間+1', sublabel: '最後の仲間', region: 'final', next: ['goal'] },
-    { id: 'goal', x: 875, y: 200, type: 'goal', label: 'GOAL', sublabel: '億万長者の丘', region: 'final', next: [] }
-  ];
+  // ---- BRANCH 2 (Panel 3 — 3 lanes converging at merge_2!) ----
+  // 2A: Metro (left & top arc, 21 tiles)
+  addChain('r2a',
+    [[3565, 2565], [3715, 2410], [3715, 1715], [4780, 1715]],
+    [
+      'good', 'payday', 'ally', 'happening', 'good', 'payday', 'house_shop', 'good', 'policy_upgrade',
+      'ally', 'happening', 'payday', 'good', 'stock_shop', 'ally', 'treasure', 'good', 'payday',
+      'happening', 'policy_upgrade', 'good'
+    ],
+    'p3', 'merge_2'
+  );
+
+  // 2B: Money (inner center winding arc, 20 tiles)
+  addChain('r2b',
+    [[3605, 2675], [4240, 2650], [4240, 2230], [4690, 2230], [4830, 1815]],
+    [
+      'stock_shop', 'stock_div_2x', 'roulette_gamble', 'high_risk', 'payday', 'good', 'stock_shop',
+      'high_risk', 'roulette_gamble', 'stock_div_2x', 'payday', 'happening', 'house_shop',
+      'high_risk', 'roulette_gamble', 'good', 'payday', 'stock_div_2x', 'high_risk', 'treasure'
+    ],
+    'p3', 'merge_2'
+  );
+
+  // 2C: Expedition (bottom & right outer arc, 22 tiles)
+  addChain('r2c',
+    [[3580, 2785], [5165, 2785], [5165, 1815], [5045, 1735]],
+    [
+      'treasure', 'good', 'ally_double', 'happening', 'payday', 'treasure', 'good', 'ally',
+      'happening', 'policy_upgrade', 'treasure', 'good', 'house_shop', 'payday', 'ally_double',
+      'happening', 'treasure', 'good', 'policy_upgrade', 'payday', 'ally', 'treasure'
+    ],
+    'p3', 'merge_2'
+  );
+
+  // ---- SPINE 2 (Panel 4 — 30 tiles climbing up through Alps & Desert!) ----
+  addChain('s2',
+    [[4930, 1690], [4930, 1365], [3725, 1365], [3725, 860], [5155, 860], [5155, 325], [3855, 325]],
+    [
+      { id: 'merge_2', type: 'good', label: 'AREA 4へ', sublabel: '世界探検路' },
+      'good', 'payday', 'happening', 'ally', 'treasure', 'stock_shop',
+      { id: 'stop_policy_change_1', type: 'stop_policy_change', label: 'STOP', sublabel: '昇格or転換' },
+      'good', 'payday', 'happening', 'roulette_gamble', 'ally_double', 'good',
+      { id: 'stop_house_2', type: 'stop_house', label: 'STOP', sublabel: '第2不動産' },
+      'payday', 'treasure', 'happening', 'stock_div_2x', 'good', 'policy_upgrade',
+      'payday', 'ally', 'happening', 'high_risk', 'treasure', 'good', 'payday', 'house_shop', 'good'
+    ],
+    'p4', 'split_3'
+  );
+
+  // ---- SPLIT 3 (Panel 4/5 transition — Late 3-way branch!) ----
+  rawTiles.push({
+    id: 'split_3', x: 3695, y: 325, type: 'stop_split3', label: 'STOP', sublabel: '第3の3分岐',
+    region: 'p4', next: ['r3a_0', 'r3b_0', 'r3c_0'], branchOptions: LATE_BRANCH_OPTIONS
+  });
+
+  // ---- BRANCH 3 (Panel 5 — 3 lanes converging at merge_3!) ----
+  // 3A: Space Course (top edge across Panel 5, 20 tiles)
+  addChain('r3a',
+    [[3560, 215], [1995, 200], [1995, 590]],
+    [
+      'good', 'payday', 'treasure', 'high_risk', 'policy_upgrade', 'good', 'payday', 'happening',
+      'treasure', 'stock_div_2x', 'good', 'ally', 'payday', 'high_risk', 'good', 'treasure',
+      'policy_upgrade', 'payday', 'good', 'house_shop'
+    ],
+    'p5', 'merge_3'
+  );
+
+  // 3B: Festival & Allies Course (middle wave across Panel 5, 17 tiles)
+  addChain('r3b',
+    [[3550, 395], [3260, 685], [2990, 745], [2135, 745]],
+    [
+      'good', 'ally_double', 'payday', 'good', 'happening', 'ally', 'treasure', 'payday',
+      'good', 'ally_double', 'house_shop', 'payday', 'policy_upgrade', 'good', 'ally', 'good', 'payday'
+    ],
+    'p5', 'merge_3'
+  );
+
+  // 3C: Jackpot Dream Course (right down to bottom & across to merge_3, 22 tiles)
+  addChain('r3c',
+    [[3605, 480], [3385, 690], [3385, 1320], [2005, 1320], [2005, 895]],
+    [
+      'roulette_gamble', 'high_risk', 'stock_div_2x', 'payday', 'happening', 'roulette_gamble',
+      'treasure', 'good', 'stock_shop', 'high_risk', 'payday', 'roulette_gamble',
+      'stock_div_2x', 'happening', 'treasure', 'high_risk', 'payday', 'good', 'ally', 'roulette_gamble', 'good', 'payday'
+    ],
+    'p5', 'merge_3'
+  );
+
+  // ---- FINAL GOLDEN HIGHWAY (Panel 6 — 32 tiles to GOAL!) ----
+  addChain('fin',
+    [[1985, 745], [1690, 745], [1690, 1345], [235, 1345], [235, 820], [1425, 820], [1425, 345], [490, 345]],
+    [
+      { id: 'merge_3', type: 'good', label: 'AREA 6へ', sublabel: '黄金街道' },
+      'good', 'payday', 'happening', 'treasure', 'ally', 'stock_div_2x',
+      { id: 'stop_house_3', type: 'stop_house', label: 'STOP', sublabel: '最終不動産' },
+      'good', 'payday', 'roulette_gamble', 'happening', 'policy_upgrade', 'ally_double', 'treasure',
+      'payday', 'high_risk', 'good', 'stock_div_2x',
+      { id: 'stop_policy_change_2', type: 'stop_policy_change', label: 'STOP', sublabel: '最終転換所' },
+      'good', 'payday', 'happening', 'treasure', 'roulette_gamble', 'ally', 'good', 'payday',
+      'happening', 'good', 'treasure', 'good'
+    ],
+    'p6', 'goal'
+  );
+
+  rawTiles.push({
+    id: 'goal', x: 325, y: 345, type: 'goal', label: 'GOAL', sublabel: '億万長者の丘',
+    region: 'p6', next: []
+  });
 
   // Index tiles and precompute road tangent angles
   const TILES = {};
@@ -505,99 +591,65 @@ window.PBJData = (() => {
       const n = TILES[t.next[0]];
       t.angle = Math.atan2(n.y - t.y, n.x - t.x);
     } else {
-      // Find incoming tile for goal angle
       const prev = TILE_LIST.find((p) => p.next && p.next.includes(t.id));
       t.angle = prev ? Math.atan2(t.y - prev.y, t.x - prev.x) : 0;
     }
   }
 
-  // Scenic Rivers, Mountains, Buildings, Bridges, Trees for the 2.5D Folding Board
+  // Scenic props across all 6 panels (rivers, lakes, mountains, landmarks, trees)
   const RIVERS = [
-    // Center river flowing top-to-bottom under the Golden Bridge and near merge_1
-    {
-      width: 72,
-      points: [
-        [1245, -10], [1235, 110], [1220, 225], [1165, 345], [1110, 445],
-        [1065, 595], [1085, 765], [1115, 920], [1120, 1085], [1060, 1235],
-        [930, 1345], [755, 1385], [705, 1475], [690, 1615]
-      ]
-    },
-    // Southeast tropical lagoon & channel
-    {
-      width: 66,
-      points: [
-        [2410, 1160], [2290, 1190], [2160, 1205], [2025, 1170],
-        [1925, 1075], [1905, 945], [1965, 835], [2075, 810]
-      ]
-    }
+    { width: 64, points: [[1480, 1590], [1410, 1830], [1340, 2110], [1180, 2500], [1080, 2890]] },
+    { width: 70, points: [[2420, 1530], [2380, 1980], [2440, 2440], [2400, 2870]] },
+    { width: 68, points: [[4890, 1590], [4920, 2040], [4970, 2560], [4880, 2890]] },
+    { width: 62, points: [[4040, 130], [4090, 620], [4120, 1140], [4060, 1490]] },
+    { width: 62, points: [[1020, 130], [1060, 590], [980, 1080], [1060, 1490]] }
   ];
 
   const LAKES = [
-    { x: 675, y: 1215, rx: 145, ry: 72, rot: -0.06 },
-    { x: 1995, y: 1005, rx: 125, ry: 155, rot: 0.14 }
-  ];
-
-  const BRIDGES = [
-    // Golden Highway Bridge over central river
-    { x: 1240, y: 185, w: 210, h: 82, angle: 0, style: 'gold' },
-    // Frontier Wooden Bridge over southern river channel
-    { x: 745, y: 1405, w: 140, h: 78, angle: -0.14, style: 'wood' },
-    // Expedition Lagoon Bridge
-    { x: 2175, y: 1230, w: 135, h: 78, angle: -0.9, style: 'wood' }
+    { x: 960, y: 2630, rx: 110, ry: 55, rot: 0 },
+    { x: 3080, y: 2010, rx: 105, ry: 68, rot: -0.08 },
+    { x: 4860, y: 2560, rx: 115, ry: 78, rot: 0.1 },
+    { x: 2690, y: 575, rx: 115, ry: 56, rot: 0 }
   ];
 
   const MOUNTAINS = [
-    { x: 350, y: 215, scale: 1.35, snow: true, color: '#6b7c93' },
-    { x: 485, y: 190, scale: 1.05, snow: true, color: '#78899f' },
-    { x: 235, y: 315, scale: 1.0, snow: true, color: '#637388' },
-    { x: 1485, y: 405, scale: 0.85, snow: false, color: '#7c8b6e' },
-    { x: 1990, y: 720, scale: 0.92, snow: false, color: '#8f6b58' },
-    { x: 2045, y: 1045, scale: 1.25, volcano: true, color: '#6d4c41' }, // Dramatic Expedition Volcano!
-    { x: 1125, y: 1425, scale: 0.95, snow: false, color: '#74856c' },
-    { x: 2320, y: 325, scale: 1.0, snow: true, color: '#6f8096' }
+    { x: 640, y: 1810, scale: 1.1, snow: true, color: '#6b7c93' },
+    { x: 780, y: 1805, scale: 0.85, snow: true, color: '#78899f' },
+    { x: 520, y: 2150, scale: 0.9, snow: false, color: '#74856c' },
+    { x: 2220, y: 1995, scale: 0.95, snow: false, color: '#7c8b6e' },
+    { x: 4720, y: 2580, scale: 1.15, volcano: true, color: '#6d4c41' }, // Expedition Volcano!
+    { x: 3920, y: 1110, scale: 1.2, snow: true, color: '#64748b' },
+    { x: 4920, y: 1105, scale: 1.0, snow: true, color: '#6f8096' },
+    { x: 4910, y: 580, scale: 0.95, snow: false, color: '#b48a5a' },
+    { x: 2250, y: 410, scale: 1.0, snow: true, color: '#78899f' },
+    { x: 680, y: 585, scale: 1.05, snow: false, color: '#8d7b5d' }
   ];
 
   const BUILDINGS = [
-    { x: 280, y: 345, type: 'dome', label: '先端研究所' },
-    { x: 265, y: 790, type: 'factory', label: '産業タワー' },
-    { x: 1385, y: 475, type: 'arch', label: '相棒広場' },
-    { x: 1315, y: 1415, type: 'house_show', label: '拠点展示場' },
-    { x: 1680, y: 900, type: 'bank', label: '中央証券所' },
-    { x: 1920, y: 1255, type: 'temple', label: '古代神殿' },
-    { x: 755, y: 175, type: 'palace', label: '億万長者の宮殿' }
+    { x: 1095, y: 1815, type: 'dome', label: '先端研究所' },
+    { x: 585, y: 2335, type: 'factory', label: '産業タワー' },
+    { x: 2450, y: 1650, type: 'arch', label: '相棒広場' },
+    { x: 2270, y: 2445, type: 'house_show', label: '不動産センター' },
+    { x: 4030, y: 2370, type: 'bank', label: '中央証券所' },
+    { x: 4920, y: 2040, type: 'temple', label: '古代神殿' },
+    { x: 3150, y: 1060, type: 'bank', label: '宇宙港管制局' },
+    { x: 240, y: 215, type: 'palace', label: '億万長者の宮殿' }
   ];
 
   const TREES = [
-    // Upper-left alpine pines
-    { x: 215, y: 430, kind: 'pine', s: 0.95 }, { x: 425, y: 300, kind: 'pine', s: 0.85 },
-    { x: 575, y: 270, kind: 'pine', s: 0.9 }, { x: 115, y: 575, kind: 'pine', s: 0.9 },
-    { x: 100, y: 745, kind: 'pine', s: 0.85 }, { x: 255, y: 925, kind: 'oak', s: 0.9 },
-    { x: 255, y: 1045, kind: 'oak', s: 0.85 }, { x: 560, y: 1085, kind: 'oak', s: 0.9 },
-    { x: 790, y: 1065, kind: 'oak', s: 0.85 }, { x: 875, y: 1180, kind: 'oak', s: 0.95 },
-    { x: 470, y: 1225, kind: 'pine', s: 0.85 }, { x: 495, y: 1325, kind: 'oak', s: 0.8 },
-    // Central park
-    { x: 960, y: 370, kind: 'oak', s: 0.95 }, { x: 1090, y: 350, kind: 'oak', s: 0.9 },
-    { x: 1385, y: 325, kind: 'oak', s: 0.85 }, { x: 1510, y: 295, kind: 'oak', s: 0.9 },
-    { x: 1280, y: 745, kind: 'oak', s: 0.85 }, { x: 1235, y: 865, kind: 'oak', s: 0.8 },
-    { x: 1475, y: 985, kind: 'oak', s: 0.85 }, { x: 1140, y: 1295, kind: 'oak', s: 0.85 },
-    // East & Tropical palms
-    { x: 1685, y: 550, kind: 'oak', s: 0.85 }, { x: 1705, y: 695, kind: 'oak', s: 0.8 },
-    { x: 1855, y: 450, kind: 'oak', s: 0.8 }, { x: 2295, y: 485, kind: 'pine', s: 0.9 },
-    { x: 2335, y: 745, kind: 'palm', s: 0.95 }, { x: 2330, y: 920, kind: 'palm', s: 1.0 },
-    { x: 1875, y: 1125, kind: 'palm', s: 0.95 }, { x: 1880, y: 1310, kind: 'palm', s: 0.9 },
-    { x: 2115, y: 1440, kind: 'palm', s: 0.95 }, { x: 1595, y: 1505, kind: 'palm', s: 0.85 },
-    { x: 1005, y: 1465, kind: 'oak', s: 0.85 }, { x: 240, y: 1500, kind: 'oak', s: 0.9 }
-  ];
-
-  // Decorative zone banners printed directly onto the folding board
-  const ZONE_LABELS = [
-    { x: 350, y: 270, text: '先端研究エリア', color: '#1e40af' },
-    { x: 675, y: 575, text: 'スピナー・スクエア', color: '#1e3a8a' },
-    { x: 660, y: 1235, text: 'エメラルド湖', color: '#0f766e' },
-    { x: 1320, y: 410, text: '相棒パーク', color: '#be123c' },
-    { x: 1680, y: 790, text: 'マネー街', color: '#92400e' },
-    { x: 2025, y: 895, text: '秘境ラグーン', color: '#047857' },
-    { x: 1620, y: 115, text: 'ゴールデン・ハイウェイ', color: '#b45309' }
+    { x: 320, y: 2050, kind: 'pine', s: 0.95 }, { x: 320, y: 2260, kind: 'pine', s: 0.85 },
+    { x: 1295, y: 2050, kind: 'oak', s: 0.9 }, { x: 1580, y: 2320, kind: 'oak', s: 0.95 },
+    { x: 1580, y: 2560, kind: 'oak', s: 0.9 }, { x: 480, y: 2630, kind: 'oak', s: 0.85 },
+    { x: 2080, y: 1995, kind: 'oak', s: 0.9 }, { x: 2940, y: 1990, kind: 'oak', s: 0.85 },
+    { x: 2980, y: 2440, kind: 'oak', s: 0.95 }, { x: 3220, y: 2440, kind: 'palm', s: 0.9 },
+    { x: 3870, y: 2190, kind: 'palm', s: 0.95 }, { x: 4010, y: 2710, kind: 'palm', s: 0.9 },
+    { x: 5040, y: 2180, kind: 'palm', s: 0.95 }, { x: 5030, y: 2660, kind: 'palm', s: 1.0 },
+    { x: 4210, y: 1110, kind: 'pine', s: 0.9 }, { x: 4680, y: 1110, kind: 'pine', s: 0.95 },
+    { x: 4160, y: 585, kind: 'palm', s: 0.9 }, { x: 4720, y: 590, kind: 'palm', s: 0.9 },
+    { x: 2420, y: 415, kind: 'pine', s: 0.9 }, { x: 2970, y: 415, kind: 'oak', s: 0.9 },
+    { x: 2400, y: 1060, kind: 'oak', s: 0.9 }, { x: 2970, y: 1060, kind: 'oak', s: 0.9 },
+    { x: 640, y: 1080, kind: 'oak', s: 0.95 }, { x: 1320, y: 1080, kind: 'oak', s: 0.9 },
+    { x: 1200, y: 585, kind: 'oak', s: 0.9 }, { x: 480, y: 585, kind: 'pine', s: 0.9 }
   ];
 
   // Utility helpers
@@ -606,62 +658,25 @@ window.PBJData = (() => {
     const abs = Math.abs(Math.round(n));
     return `${sign}$${abs.toLocaleString('en-US')}`;
   }
-
-  function getPolicyById(id) {
-    return POLICIES.find((p) => p.id === id) || null;
-  }
-
+  function getPolicyById(id) { return POLICIES.find((p) => p.id === id) || null; }
   function getPolicyRankData(policyId, rank = 1) {
     const p = getPolicyById(policyId);
     if (!p) return null;
     const idx = Math.max(0, Math.min(2, (rank || 1) - 1));
     return { ...p, ...p.ranks[idx] };
   }
-
-  function getBaseById(id) {
-    return BASES.find((b) => b.id === id) || null;
-  }
-
-  function getCountryById(id) {
-    return PLAYABLE_COUNTRIES.find((c) => c.id === id) || PLAYABLE_COUNTRIES[0];
-  }
-
-  function getPartnerById(id) {
-    return PARTNERS.find((p) => p.id === id) || null;
-  }
-
-  function getStockByNum(num) {
-    return STOCKS.find((s) => s.num === Number(num)) || null;
-  }
+  function getBaseById(id) { return BASES.find((b) => b.id === id) || null; }
+  function getCountryById(id) { return PLAYABLE_COUNTRIES.find((c) => c.id === id) || PLAYABLE_COUNTRIES[0]; }
+  function getStockByNum(num) { return STOCKS.find((s) => s.num === Number(num)) || null; }
 
   return {
-    BOARD_W,
-    BOARD_H,
-    TABLE_MARGIN_X,
-    TABLE_MARGIN_Y,
-    ROULETTE_WELL,
-    CAR_COLORS,
-    PLAYABLE_COUNTRIES,
-    POLICIES,
-    PARTNERS,
-    ALLIES,
-    BASES,
-    STOCKS,
-    TREASURES,
-    GOOD_EVENTS,
-    HAPPENING_EVENTS,
-    HIGH_RISK_EVENTS,
-    START_BRANCH_OPTIONS,
-    MID_BRANCH_OPTIONS,
-    TILES,
-    TILE_LIST,
-    RIVERS,
-    LAKES,
-    BRIDGES,
-    MOUNTAINS,
-    BUILDINGS,
-    TREES,
-    ZONE_LABELS,
+    BOARD_W, BOARD_H, TABLE_MARGIN_X, TABLE_MARGIN_Y, ROULETTE_WELL,
+    PANELS, CONNECTORS,
+    CAR_COLORS, PLAYABLE_COUNTRIES, POLICIES, PARTNERS, ALLIES, BASES, STOCKS, TREASURES,
+    GOOD_EVENTS, HAPPENING_EVENTS, HIGH_RISK_EVENTS,
+    START_BRANCH_OPTIONS, MID_BRANCH_OPTIONS, LATE_BRANCH_OPTIONS,
+    TILES, TILE_LIST,
+    RIVERS, LAKES, MOUNTAINS, BUILDINGS, TREES,
     START_CASH: 20000,
     RESEARCH_TUITION: 40000,
     NOTE_VALUE: 20000,
@@ -671,14 +686,8 @@ window.PBJData = (() => {
     PARTNER_GIFT_PER_PLAYER: 20000,
     PARTNER_GIFT_SOLO: 40000,
     LICENSE_FEE: 15000,
-    FINISH_BONUSES: [150000, 100000, 50000, 20000],
-    WAITING_BONUS: 10000,
-    formatMoney,
-    getPolicyById,
-    getPolicyRankData,
-    getBaseById,
-    getCountryById,
-    getPartnerById,
-    getStockByNum
+    FINISH_BONUSES: [200000, 120000, 70000, 30000],
+    WAITING_BONUS: 15000,
+    formatMoney, getPolicyById, getPolicyRankData, getBaseById, getCountryById, getStockByNum
   };
 })();

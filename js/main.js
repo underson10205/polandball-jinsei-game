@@ -19,6 +19,7 @@ window.PBJMain = (() => {
   let heroRaf = null;
   let rouletteRaf = null;
   let pendingSpinTrigger = null;
+  let cpuPauseEnabled = true; // Pause on CPU turn results until user presses Next!
 
   // ==================== HELPERS ====================
   function showScreen(id) {
@@ -425,28 +426,69 @@ window.PBJMain = (() => {
     gameState.players.forEach((p, idx) => {
       const col = D.CAR_COLORS[p.colorIdx % D.CAR_COLORS.length];
       const pol = p.policyId ? D.getPolicyRankData(p.policyId, p.policyRank) : null;
+      const sal = E.getCurrentSalary(p);
+      const ownedBases = (p.baseIds || []).map((id) => D.getBaseById(id)).filter(Boolean);
+      const treasureVal = (p.treasures || []).reduce((s, t) => s + t.value, 0);
+
       const card = document.createElement('div');
       card.className = 'tray-card' + (gameState.turnIdx === idx && gameState.phase === 'playing' ? ' active' : '');
       card.innerHTML = `
-        <canvas class="tray-avatar" width="60" height="60"></canvas>
-        <div class="tray-body">
-          <div class="tray-top">
-            <span class="tray-name" style="color:${col.dark}">● ${idx + 1}P ${escapeHtml(p.name)}</span>
+        <div class="tray-head">
+          <canvas class="tray-avatar" width="52" height="52"></canvas>
+          <div class="tray-head-info">
+            <span class="tray-name" style="color:${col.dark}">● ${idx + 1}P ${escapeHtml(p.name)}${p.isCpu ? ' 🤖' : ''}</span>
             <span class="tray-cash">${D.formatMoney(p.cash)}</span>
           </div>
-          <div class="tray-policy">${pol ? `${pol.icon} ${pol.title} (R${p.policyRank}/#${pol.luckyNum})` : '📜 国家施策：未決定'}</div>
-          <div class="tray-chips">
-            ${p.finished ? `<span class="mini-chip goal">👑 ${p.finishOrder}着</span>` : ''}
-            ${p.partner ? `<span class="mini-chip partner">🤝 ${p.partner.name}</span>` : ''}
-            <span class="mini-chip">🙋 ${p.allies.length}</span>
-            ${p.baseId ? `<span class="mini-chip">🏡</span>` : ''}
-            ${p.stocks.length ? `<span class="mini-chip">📈 ${p.stocks.length}</span>` : ''}
-            ${p.treasures.length ? `<span class="mini-chip">💎 ${p.treasures.length}</span>` : ''}
-            ${p.notes > 0 ? `<span class="mini-chip note">📝 手形${p.notes}</span>` : ''}
-          </div>
+        </div>
+        <div class="tray-policy-row">
+          <span class="tray-policy-title">${pol ? `${pol.icon} ${pol.title} (R${p.policyRank}/#${pol.luckyNum})` : '📜 施策未決定'}</span>
+          <span class="tray-salary-tag">給料 ${D.formatMoney(sal).replace(',000', 'K')}</span>
+        </div>
+        <div class="tray-crew"></div>
+        <div class="tray-chips">
+          ${p.finished ? `<span class="mini-chip goal">👑 ${p.finishOrder}着</span>` : ''}
+          ${ownedBases.map((b) => `<span class="mini-chip base-jump" data-bid="${b.id}" title="マップで見る">📍${b.icon}${b.name}</span>`).join('')}
+          ${p.stocks.length ? `<span class="mini-chip">📈 株:${p.stocks.slice().sort((a,b)=>a-b).map((n)=>`#${n}`).join(' ')}</span>` : ''}
+          ${p.treasures.length ? `<span class="mini-chip">💎 ${p.treasures.length}個(${D.formatMoney(treasureVal).replace(',000', 'K')})</span>` : ''}
+          ${p.notes > 0 ? `<span class="mini-chip note">📝 手形×${p.notes}</span>` : ''}
         </div>
       `;
-      PB.renderBallToCanvas(card.querySelector('canvas'), p.countryId, p.finished ? 'happy' : 'normal', 0);
+
+      PB.renderBallToCanvas(card.querySelector('.tray-avatar'), p.countryId, p.finished ? 'happy' : 'normal', 0);
+
+      // Always render live mini Polandball faces + names for Partner & ALL Allies!
+      const crewEl = card.querySelector('.tray-crew');
+      if (p.partner) {
+        const chip = document.createElement('span');
+        chip.className = 'crew-chip partner';
+        chip.innerHTML = `<canvas width="28" height="28"></canvas><span>相棒:${escapeHtml(p.partner.name)}</span>`;
+        PB.renderBallToCanvas(chip.querySelector('canvas'), p.partner.id, 'happy', 0);
+        crewEl.appendChild(chip);
+      }
+      if ((p.allies || []).length > 0) {
+        p.allies.forEach((ally) => {
+          const chip = document.createElement('span');
+          chip.className = 'crew-chip';
+          chip.innerHTML = `<canvas width="28" height="28"></canvas><span>${escapeHtml(ally.name)}</span>`;
+          PB.renderBallToCanvas(chip.querySelector('canvas'), ally.id, 'normal', 0);
+          crewEl.appendChild(chip);
+        });
+      }
+      if (!p.partner && (p.allies || []).length === 0) {
+        crewEl.innerHTML = '<span style="font-size:10px;color:#64748b;font-weight:700;">相棒・仲間：まだ一人旅</span>';
+      }
+
+      // Clicking owned base chip glides camera directly to that plot on the 6-panel board!
+      card.querySelectorAll('.base-jump').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          cancelIntroCam();
+          A.cursor();
+          B.focusBase(el.dataset.bid);
+          updateCamButtons('manual');
+        });
+      });
+
       card.addEventListener('click', () => {
         A.cursor();
         showPlayerDetail(p);
@@ -580,7 +622,7 @@ window.PBJMain = (() => {
         };
         box.appendChild(spinBtn);
 
-        if (player.cash >= 50000 && player.stocks.length < 6) {
+        if (player.cash >= 50000 && player.stocks.length < 9) {
           const stkBtn = document.createElement('button');
           stkBtn.className = 'btn sm green';
           stkBtn.textContent = '📈 株を買う ($50K)';
@@ -637,6 +679,12 @@ window.PBJMain = (() => {
         B.spawnConfetti(pIdx, count);
         if (mode === 'host') N.broadcast({ type: 'confetti', pIdx, count });
       },
+      onBaseBought: (p, base) => {
+        cancelIntroCam();
+        B.focusBase(base.id);
+        B.spawnConfettiAt(base.x, base.y, 34);
+        updateCamButtons('manual');
+      },
       onPaydayFx: (p, amt, exact) => {
         A.payday();
         B.spawnConfetti(p.idx, exact ? 26 : 12);
@@ -646,12 +694,12 @@ window.PBJMain = (() => {
         const isHumanWait = !p.isCpu && !spinParams.label;
         await openRouletteOverlay(title, spinParams, isHumanWait);
         B.focusPlayer(p.idx ?? 0, false);
-        await delay(200);
+        await delay(180);
       },
       onStep: async (pIdx, fromId, toId) => {
         A.carStep(pIdx);
         if (mode === 'host') N.broadcast({ type: 'step', pIdx, from: fromId, to: toId });
-        await B.animateCarHop(pIdx, fromId, toId, activePlayer.isCpu ? 190 : 270);
+        await B.animateCarHop(pIdx, fromId, toId, activePlayer.isCpu ? 150 : 210);
       },
       askBranchChoice: (p, options, title, sub) => openBranchModal(p, options, title, sub),
       askPolicyChoice: (p, cards, title) => openPolicyModal(p, cards, title),
@@ -875,13 +923,23 @@ window.PBJMain = (() => {
   }
 
   function openEventModal(ev) {
+    // Allow user to toggle CPU pause OFF if they ever want fast-forward; default is ON (always wait for button!)
+    if (ev.isCpu && !cpuPauseEnabled) return Promise.resolve();
+
     return new Promise((resolve) => {
       if (ev.tone === 'good' || ev.tone === 'treasure' || ev.tone === 'goal') A.good();
       else if (ev.tone === 'bad') A.bad();
       else if (ev.tone === 'partner') A.partner();
 
+      const actorTag = ev.playerName
+        ? (ev.isCpu ? `🤖 ${escapeHtml(ev.playerName)} の行動結果` : `👤 ${escapeHtml(ev.playerName)}`)
+        : '';
+      const spinTag = ev.spinNum ? `（出目：${ev.spinNum}）` : '';
+      const notes = (ev.turnNotes || []).filter(Boolean);
+
       const m = showModal(`
         <div class="modal-head">
+          ${actorTag ? `<div style="font-size:12.5px;font-weight:900;color:#475569;margin-bottom:4px;">${actorTag}${spinTag}</div>` : ''}
           <span class="modal-badge ${ev.tone || ''}">${escapeHtml(ev.badge || 'イベント')}</span>
           <h3>${escapeHtml(ev.title)}</h3>
         </div>
@@ -889,23 +947,86 @@ window.PBJMain = (() => {
           <canvas id="event-ball-canvas" width="110" height="110"></canvas>
           ${ev.delta ? `<div class="event-delta ${ev.delta >= 0 ? 'pos' : 'neg'}">${ev.delta >= 0 ? '+' : ''}${D.formatMoney(ev.delta)}</div>` : ''}
           <p style="text-align:center;margin:4px 0 0;white-space:pre-line;font-size:14px;color:#334155;line-height:1.5;">${escapeHtml(ev.text || '')}</p>
+          ${notes.length ? `
+            <div class="turn-notes-box">
+              <strong>📌 このターンのできごと</strong>
+              ${notes.map((n) => `<div>・${escapeHtml(n)}</div>`).join('')}
+            </div>
+          ` : ''}
         </div>
         <div class="modal-footer">
-          <button id="btn-ev-ok" class="btn lg blue">OK！</button>
+          ${ev.focusBaseId ? `<button id="btn-ev-map" class="btn light">📍 マップで見る</button>` : ''}
+          <button id="btn-ev-ok" class="btn lg blue">つぎへ ▶</button>
         </div>
       `);
       PB.renderBallToCanvas(m.querySelector('#event-ball-canvas'), ev.countryId || 'poland', ev.mood || 'normal', 0);
-      m.querySelector('#btn-ev-ok').onclick = () => {
+
+      const finish = () => {
+        window.removeEventListener('keydown', onKey);
         A.click();
         closeModal();
         resolve();
       };
+      const onKey = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          finish();
+        }
+      };
+      window.addEventListener('keydown', onKey);
+      m.querySelector('#btn-ev-ok').onclick = finish;
+      const mapBtn = m.querySelector('#btn-ev-map');
+      if (mapBtn) mapBtn.onclick = () => { B.focusBase(ev.focusBaseId); updateCamButtons('manual'); };
     });
+  }
+
+  function showEstatesModal() {
+    if (!gameState) return;
+    const owners = gameState.baseOwners || {};
+    const m = showModal(`
+      <div class="modal-head">
+        <span class="modal-badge">🏡 全12拠点・不動産オーナー一覧</span>
+        <h3>誰がどの拠点を持っているかチェック！</h3>
+        <p>「📍 マップへ移動」を押すと、その拠点の場所へカメラが自動で移動します。</p>
+      </div>
+      <div class="estate-grid">
+        ${D.BASES.map((b) => {
+          const oIdx = owners[b.id];
+          const owner = oIdx !== undefined ? gameState.players[oIdx] : null;
+          const col = owner ? D.CAR_COLORS[owner.colorIdx % D.CAR_COLORS.length] : null;
+          return `
+            <div class="estate-card ${owner ? 'owned' : ''}" style="${owner ? `border-color:${col.body}` : ''}">
+              <div class="estate-top">
+                <strong>${b.icon} ${b.name}</strong>
+                <span class="estate-owner-pill ${owner ? '' : 'free'}" style="${owner ? `background:${col.body}` : ''}">
+                  ${owner ? `🚩 ${owner.idx + 1}P ${escapeHtml(owner.name)}` : '売出中'}
+                </span>
+              </div>
+              <div style="color:#475569;">${b.area} ／ 購入 ${D.formatMoney(b.cost)} ／ 売却 ${D.formatMoney(b.sellLow)}〜${D.formatMoney(b.sellHigh)}</div>
+              <button class="btn xs light btn-jump-base" data-bid="${b.id}" style="margin-top:2px;">📍 マップへ移動</button>
+            </div>
+          `;
+        }).join('')}
+      </div>
+      <div class="modal-footer">
+        <button id="btn-estates-close" class="btn blue">とじる</button>
+      </div>
+    `);
+    m.querySelectorAll('.btn-jump-base').forEach((btn) => {
+      btn.onclick = () => {
+        cancelIntroCam();
+        A.cursor();
+        closeModal();
+        B.focusBase(btn.dataset.bid);
+        updateCamButtons('manual');
+      };
+    });
+    m.querySelector('#btn-estates-close').onclick = () => { A.cancel(); closeModal(); };
   }
 
   function showPlayerDetail(p) {
     const pol = p.policyId ? D.getPolicyRankData(p.policyId, p.policyRank) : null;
-    const base = p.baseId ? D.getBaseById(p.baseId) : null;
+    const ownedBases = (p.baseIds || []).map((id) => D.getBaseById(id)).filter(Boolean);
     const m = showModal(`
       <div class="modal-head">
         <span class="modal-badge">${p.idx + 1}P 資産・カード明細</span>
@@ -923,8 +1044,8 @@ window.PBJMain = (() => {
           仲間：${p.allies.length ? p.allies.map((a) => a.name).join('・') : 'なし'}
         </div>
         <div class="detail-box">
-          <h4>🏡 拠点 ／ 📈 株券（${p.stocks.length}） ／ 💎 お宝（${p.treasures.length}）</h4>
-          拠点：${base ? `${base.icon} ${base.name}（売却 ${D.formatMoney(base.sellLow)}〜${D.formatMoney(base.sellHigh)}）` : 'なし'}<br />
+          <h4>🏡 保有拠点（${ownedBases.length}軒） ／ 📈 株券（${p.stocks.length}） ／ 💎 お宝（${p.treasures.length}）</h4>
+          拠点：${ownedBases.length ? ownedBases.map((b) => `${b.icon}${b.name}[${b.area}]`).join(' / ') : 'なし'}<br />
           株券：${p.stocks.length ? p.stocks.map((n) => `#${n}`).join(', ') : 'なし'}<br />
           お宝：${p.treasures.length ? p.treasures.map((t) => `${t.icon}${t.name}(${D.formatMoney(t.value)})`).join(' / ') : 'なし'}
         </div>
@@ -939,14 +1060,14 @@ window.PBJMain = (() => {
   function showRulesModal() {
     const m = showModal(`
       <div class="modal-head">
-        <span class="modal-badge">📖 あそびかた</span>
+        <span class="modal-badge">📖 あそびかた（デラックス6エリア版）</span>
         <h3>ポーランドボール 王道の人生ゲーム</h3>
       </div>
       <div class="detail-grid">
-        <div class="detail-box"><h4>🎡 ルーレット ＆ 3ルート分岐</h4>1〜10のルーレットを弾いてオープンカーで探検！スタート時と中盤の2回、3つのルートから進路を選べます。</div>
-        <div class="detail-box"><h4>📜 国家施策（職業の代わり）</h4>「空飛ぶ車販売国家」など各国らしい施策を選択。給料日で収入GET（ぴったり停止で1.5倍！）。昇格マスでR1→R2→R3に大幅昇給！</div>
-        <div class="detail-box"><h4>🤝 相棒 ＆ 🙋 仲間（結婚・子供の代わり）</h4>相棒広場（STOP）で助手席に相棒が乗りお祝い金をGET！仲間マスで後部座席が増えてゴール時に大きな絆ボーナス！</div>
-        <div class="detail-box"><h4>🏡 拠点 ／ 📈 株 ／ 💎 お宝 ／ 📝 手形</h4>株は誰かが対応番号を出すたびに配当+$20,000！資金不足時は約束手形が自動発行され、$25,000で返済できます。（保険システムは無し）</div>
+        <div class="detail-box"><h4>🗺️ 全6エリア接続ボード ＆ 3回の3ルート分岐</h4>約290マス（1人あたり約160マス走行！）の長旅！序盤・中盤・終盤の3箇所でそれぞれ3ルートから進路を選べます。</div>
+        <div class="detail-box"><h4>📜 国家施策（職業の代わり）</h4>「空飛ぶ車販売国家」など11系統×3ランク。給料日通過で収入（ぴったり停止1.5倍！）、他人の出目連動ライセンス料あり。</div>
+        <div class="detail-box"><h4>🏡 全12拠点・マップ上に旗が建つ！</h4>購入した拠点は早い者勝ちでマップ上の建物に自分の旗とポーランドボールが建ちます。「🏡 拠点一覧」からいつでも確認＆ジャンプ可能！</div>
+        <div class="detail-box"><h4>⏸ CPU確認モード</h4>CPUが止まった出来事は自動で消えず、「つぎへ ▶」を押すまで表示されます。急ぎたい時は上部の「⏸ CPU確認」で切替可能！</div>
       </div>
       <div class="modal-footer"><button id="btn-rules-ok" class="btn blue">わかった！</button></div>
     `);
@@ -1026,6 +1147,15 @@ window.PBJMain = (() => {
   function bindBoardControls() {
     $('btn-cam-follow').onclick = () => { cancelIntroCam(); A.cursor(); if (gameState) { B.focusPlayer(gameState.turnIdx, false); updateCamButtons('follow'); } };
     $('btn-cam-overview').onclick = () => { cancelIntroCam(); A.cursor(); B.fitOverview(false); updateCamButtons('overview'); };
+    $('btn-open-estates').onclick = () => { A.click(); showEstatesModal(); };
+    $('btn-cpu-pause').onclick = () => {
+      cpuPauseEnabled = !cpuPauseEnabled;
+      const b = $('btn-cpu-pause');
+      b.textContent = cpuPauseEnabled ? '⏸ CPU確認: ON' : '⏩ CPU確認: OFF';
+      b.classList.toggle('green', cpuPauseEnabled);
+      b.classList.toggle('light', !cpuPauseEnabled);
+      A.cursor();
+    };
     $('btn-zoom-in').onclick = () => { cancelIntroCam(); A.cursor(); B.zoomBy(1.22); updateCamButtons('manual'); };
     $('btn-zoom-out').onclick = () => { cancelIntroCam(); A.cursor(); B.zoomBy(0.82); updateCamButtons('manual'); };
     $('btn-toggle-log').onclick = () => { A.cursor(); $('log-drawer').classList.toggle('hidden'); };
