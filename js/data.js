@@ -732,6 +732,13 @@ window.PBJData = (() => {
     NOTE_REPAY_RECKONING: 25000,
     PIONEER_WORK_RATE: 10000,
     PIONEER_FINISH_BONUS: 20000,
+    AWARD_PRIZES: {
+      most_bases: 150000,       // 🏡 不動産王
+      most_allies: 120000,      // 🤝 ベストパートナー＆仲間賞
+      most_treasures: 120000,   // 💎 お宝コレクター賞
+      most_unlucky: 100000,     // 🎢 波乱万丈賞
+      pioneer_survivor: 80000   // 🏕️ 開拓地サバイバー賞
+    },
     PARTNER_GOAL_BONUS: 100000,
     ALLY_GOAL_BONUS: 50000,
     PARTNER_GIFT_PER_PLAYER: 20000,

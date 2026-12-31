@@ -1082,7 +1082,7 @@ window.PBJEngine = (() => {
       const treasurePct = p.partner?.bonusType === 'treasure_pct' ? p.partner.bonusValue : 0;
       const treasureSale = Math.round(treasureRaw * (1 + treasurePct));
       const noteRepay = -p.notes * data.NOTE_REPAY_RECKONING;
-      const totalAssets = p.cash + partnerBonus + allyBonus + baseSale + stockSale + treasureSale + noteRepay;
+      const baseTotal = p.cash + partnerBonus + allyBonus + baseSale + stockSale + treasureSale + noteRepay;
 
       return {
         idx: p.idx, name: p.name, countryId: p.countryId, colorIdx: p.colorIdx,
@@ -1093,31 +1093,87 @@ window.PBJEngine = (() => {
         baseCount: ownedBases.length,
         baseName: ownedBases.length ? ownedBases.map((b) => `${b.icon}${b.name}`).join(', ') : 'なし',
         stockCount: p.stocks.length, treasureCount: p.treasures.length, notesCount: p.notes,
-        cash: p.cash, partnerBonus, allyBonus, baseSale, stockSale, treasureSale, noteRepay, totalAssets,
+        cash: p.cash, partnerBonus, allyBonus, baseSale, stockSale, treasureSale, noteRepay,
+        baseTotal, awardBonus: 0, wonAwards: [], totalAssets: baseTotal,
         badEvents: p.stats.badEvents
       };
     });
 
-    rows.sort((a, b) => b.totalAssets - a.totalAssets);
-    rows.forEach((r, i) => { r.rank = i + 1; });
+    const prizes = data.AWARD_PRIZES || {
+      most_bases: 150000,
+      most_allies: 120000,
+      most_treasures: 120000,
+      most_unlucky: 100000,
+      pioneer_survivor: 80000
+    };
 
-    const mostAllies = rows.slice().sort((a, b) => b.allyCount - a.allyCount)[0];
-    const mostBases = rows.slice().sort((a, b) => b.baseCount - a.baseCount)[0];
-    const mostTreasures = rows.slice().sort((a, b) => b.treasureSale - a.treasureSale)[0];
-    const mostUnlucky = rows.slice().sort((a, b) => b.badEvents - a.badEvents)[0];
-    const pioneerSurvivors = rows.filter((r) => r.goalType === 'pioneer');
+    const pickTopWinners = (list, getter) => {
+      const maxVal = list.reduce((m, r) => Math.max(m, getter(r)), 0);
+      if (maxVal <= 0) return { maxVal: 0, winners: [] };
+      return { maxVal, winners: list.filter((r) => getter(r) === maxVal) };
+    };
 
-    const awards = [{ title: '👑 大富豪キング', winner: rows[0]?.name, detail: data.formatMoney(rows[0]?.totalAssets || 0) }];
-    if (mostBases?.baseCount > 0) awards.push({ title: '🏡 不動産王', winner: mostBases.name, detail: `拠点 ${mostBases.baseCount}軒` });
-    if (mostAllies?.allyCount > 0) awards.push({ title: '🤝 ベストパートナー＆仲間賞', winner: mostAllies.name, detail: `仲間 ${mostAllies.allyCount}人` });
-    if (mostTreasures?.treasureSale > 0) awards.push({ title: '💎 お宝コレクター賞', winner: mostTreasures.name, detail: data.formatMoney(mostTreasures.treasureSale) });
-    if (mostUnlucky?.badEvents > 0) awards.push({ title: '🎢 波乱万丈賞', winner: mostUnlucky.name, detail: `ハプニング ${mostUnlucky.badEvents}回` });
-    if (pioneerSurvivors.length > 0) {
-      const topPioneer = pioneerSurvivors[0];
-      awards.push({ title: '🏕️ 開拓地サバイバー賞', winner: topPioneer.name, detail: `総資産 ${data.formatMoney(topPioneer.totalAssets)}` });
+    const specialAwards = [];
+    const registerAward = (id, title, reason, detail, prize, winners) => {
+      if (!winners.length) return;
+      for (const w of winners) {
+        w.awardBonus += prize;
+        w.wonAwards.push(title);
+      }
+      specialAwards.push({
+        id,
+        title,
+        reason,
+        detail,
+        prize,
+        winner: winners.map((w) => w.name).join('・'),
+        winners: winners.map((w) => ({ idx: w.idx, name: w.name, countryId: w.countryId })),
+        isGrand: false
+      });
+    };
+
+    const basesTop = pickTopWinners(rows, (r) => r.baseCount);
+    registerAward('most_bases', '🏡 不動産王', '最多の拠点を所有！', `拠点 ${basesTop.maxVal}軒`, prizes.most_bases, basesTop.winners);
+
+    const alliesTop = pickTopWinners(rows, (r) => r.allyCount);
+    registerAward('most_allies', '🤝 ベストパートナー＆仲間賞', '最も多くの仲間と探検！', `仲間 ${alliesTop.maxVal}人`, prizes.most_allies, alliesTop.winners);
+
+    const treasureTop = pickTopWinners(rows, (r) => r.treasureSale);
+    registerAward('most_treasures', '💎 お宝コレクター賞', '最高額のお宝を収集！', `お宝総額 ${data.formatMoney(treasureTop.maxVal)}`, prizes.most_treasures, treasureTop.winners);
+
+    const unluckyTop = pickTopWinners(rows, (r) => r.badEvents);
+    registerAward('most_unlucky', '🎢 波乱万丈賞', '最多ハプニングを乗り越えた！', `ハプニング ${unluckyTop.maxVal}回`, prizes.most_unlucky, unluckyTop.winners);
+
+    const pioneerWinners = rows.filter((r) => r.goalType === 'pioneer');
+    registerAward('pioneer_survivor', '🏕️ 開拓地サバイバー賞', '借金を完済し開拓地から生還！', '開拓地バイト完済！', prizes.pioneer_survivor, pioneerWinners);
+
+    // Apply all special award prizes BEFORE computing the grand ranking!
+    for (const r of rows) {
+      r.totalAssets = r.baseTotal + r.awardBonus;
     }
 
-    state.settlement = { marketRoll, tier, rows, awards };
+    rows.sort((a, b) => (b.totalAssets - a.totalAssets) || (a.finishOrder - b.finishOrder));
+    rows.forEach((r, i) => { r.rank = i + 1; });
+
+    const topAssets = rows[0]?.totalAssets ?? 0;
+    const grandWinners = rows.filter((r) => r.totalAssets === topAssets);
+    const grandAward = {
+      id: 'grand_king',
+      title: '👑 大富豪キング',
+      reason: '特別賞を含む総資産ナンバーワン！',
+      detail: `総資産 ${data.formatMoney(topAssets)}`,
+      prize: 0,
+      winner: grandWinners.map((w) => w.name).join('・'),
+      winners: grandWinners.map((w) => ({ idx: w.idx, name: w.name, countryId: w.countryId })),
+      isGrand: true
+    };
+    const awards = [...specialAwards, grandAward];
+
+    if (hooks.onAwardCeremony && specialAwards.length > 0) {
+      await hooks.onAwardCeremony({ marketRoll, tier, specialAwards, grandAward, rows });
+    }
+
+    state.settlement = { marketRoll, tier, rows, specialAwards, grandAward, awards };
     state.phase = 'settlement';
     hooks.onStateChange?.(state);
     return state.settlement;

@@ -147,9 +147,10 @@ for (let g = 0; g < 10; g++) {
 
   const settlement = await E.computeSettlement(state, {}, rng);
   for (const r of settlement.rows) {
-    const sum = r.cash + r.partnerBonus + r.allyBonus + r.baseSale + r.stockSale + r.treasureSale + r.noteRepay;
+    const sum = r.cash + r.partnerBonus + r.allyBonus + r.baseSale + r.stockSale + r.treasureSale + r.noteRepay + r.awardBonus;
     assert.equal(sum, r.totalAssets, `Asset sum mismatch for ${r.name}`);
   }
+  assert.equal(settlement.awards[settlement.awards.length - 1].id, 'grand_king', '大富豪キング must be announced last');
   for (const [k, v] of Object.entries(state.eventsFired)) {
     aggEvents[k] = (aggEvents[k] || 0) + v;
   }
@@ -296,4 +297,40 @@ assert.equal(D.PIONEER_WORK_RATE, 10000);
   assert.equal(st.players[1].policyRank, 1);
   assert.equal(st.eventsFired.policy_swap, 1);
 }
-console.log('Policy Boom/Swap, Auto-Repay ($25K), Checkpoint Penalty & Pioneer Work: PASS');
+
+// 3f. Special award cash prizes overturn pre-award leader, fire ceremony BEFORE phase='settlement', and put grand_king last
+{
+  const st = E.createInitialState([
+    { name: 'CashLead', countryId: 'usa', colorIdx: 0, isCpu: false },
+    { name: 'AwardChamp', countryId: 'poland', colorIdx: 1, isCpu: false }
+  ], 1);
+  // Pre-award: CashLead has $300,000, AwardChamp has $100,000
+  st.players[0].cash = 300000;
+  st.players[0].finished = true;
+  st.players[0].goalType = 'millionaire';
+
+  st.players[1].cash = 100000;
+  st.players[1].finished = true;
+  st.players[1].goalType = 'pioneer'; // +$80K pioneer_survivor
+  st.players[1].baseIds = [D.BASES[0].id]; // +$150K most_bases (plus sale value)
+  st.players[1].stats.badEvents = 3; // +$100K most_unlucky
+  // Even without base sale, 100K + 150K + 100K + 80K = 430K > 300K!
+
+  let ceremonyPhase = null;
+  let ceremonyOrder = [];
+  const settlement = await E.computeSettlement(st, {
+    onAwardCeremony: async (data) => {
+      ceremonyPhase = st.phase;
+      ceremonyOrder = data.specialAwards.map((a) => a.id);
+    }
+  }, () => 0.5);
+
+  assert.equal(ceremonyPhase, 'playing', 'onAwardCeremony must complete BEFORE state.phase switches to settlement');
+  assert.equal(st.phase, 'settlement');
+  assert.equal(ceremonyOrder.join(','), 'most_bases,most_unlucky,pioneer_survivor');
+  assert.equal(settlement.awards[settlement.awards.length - 1].id, 'grand_king');
+  assert.equal(settlement.rows[0].name, 'AwardChamp', 'Special award prizes must overturn pre-award leader');
+  assert.equal(settlement.rows[0].awardBonus, 150000 + 100000 + 80000);
+  assert.equal(settlement.grandAward.winner, 'AwardChamp');
+}
+console.log('Policy Boom/Swap, Auto-Repay ($25K), Penalty, Pioneer Work & Award Ceremony: PASS');

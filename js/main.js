@@ -950,7 +950,8 @@ window.PBJMain = (() => {
       askPolicyChange: (p, canUpgrade, cards) => openSharedPolicyChangeModal(p, canUpgrade, cards),
       askPolicySwap: (p, others) => openSharedPolicySwapModal(p, others),
       askStockShop: (p) => openSharedStockShopModal(p),
-      showEvent: (p, ev) => openSharedEventModal(p, ev)
+      showEvent: (p, ev) => openSharedEventModal(p, ev),
+      onAwardCeremony: (ceremonyData) => runAwardCeremony(ceremonyData)
     };
   }
 
@@ -1245,6 +1246,60 @@ window.PBJMain = (() => {
       return;
     }
 
+    if (payload.kind === 'award_ceremony') {
+      const award = payload.award;
+      const isLast = payload.index + 1 >= payload.total;
+      const winners = award.winners || [];
+      A.payday();
+      for (const w of winners) {
+        if (typeof w.idx === 'number') {
+          B.spawnConfetti(w.idx, 28);
+          if (mode === 'host') N.broadcast({ type: 'confetti', pIdx: w.idx, count: 28 });
+        }
+      }
+
+      const m = showModal(`
+        ${spectatorBar}
+        <div class="ceremony-stage">
+          <span class="modal-badge goal">🏆 特別賞発表 (${payload.index + 1} / ${payload.total})</span>
+          <h3 class="ceremony-title">${escapeHtml(award.title)}</h3>
+          <p style="margin:0;color:#475569;font-size:13.5px;font-weight:700;text-align:center;">${escapeHtml(award.reason || '')}</p>
+          <div class="ceremony-winners">
+            ${winners.map((w) => `
+              <div class="ceremony-winner-card">
+                <canvas class="ceremony-ball" data-cid="${w.countryId || 'poland'}" width="110" height="110"></canvas>
+                <div class="ceremony-winner-name">${escapeHtml(w.name)}</div>
+                <div class="ceremony-winner-detail">${escapeHtml(award.detail || '')}</div>
+              </div>
+            `).join('')}
+          </div>
+          <div class="ceremony-prize">💰 賞金 +${D.formatMoney(award.prize || 0)} を総資産に加算！</div>
+        </div>
+        <div class="modal-footer">
+          ${interactive
+            ? `<button id="btn-ceremony-next" class="btn lg gold">${isLast ? '👑 総合ランキング発表へ！ ▶' : 'つぎの特別賞へ ▶'}</button>`
+            : `<span class="btn light watch-only">⏳ つぎの発表待ち…</span>`}
+        </div>
+      `);
+      m.querySelectorAll('.ceremony-ball').forEach((cv) => {
+        PB.renderBallToCanvas(cv, cv.dataset.cid || 'poland', 'happy', 0);
+      });
+      if (interactive) {
+        const nextBtn = m.querySelector('#btn-ceremony-next');
+        const finish = () => { A.click(); submit('next'); };
+        const onKey = (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            finish();
+          }
+        };
+        window.addEventListener('keydown', onKey);
+        currentModalCleanup = () => window.removeEventListener('keydown', onKey);
+        nextBtn.onclick = finish;
+      }
+      return;
+    }
+
     if (payload.kind === 'event') {
       const ev = payload.ev;
       if (ev.tone === 'good' || ev.tone === 'treasure' || ev.tone === 'goal') A.good();
@@ -1425,6 +1480,29 @@ window.PBJMain = (() => {
     });
   }
 
+  function openSharedAwardCeremonyModal(award, index, total, marketRoll, tier) {
+    return runHostPrompt('award_ceremony', {
+      award,
+      index,
+      total,
+      marketRoll,
+      tier,
+      actorName: 'ホスト'
+    }, {
+      activePid: 0,
+      allowAnyHuman: true,
+      fallbackValue: 'next',
+      holdMs: 180
+    });
+  }
+
+  async function runAwardCeremony(ceremonyData) {
+    const list = ceremonyData?.specialAwards || [];
+    for (let i = 0; i < list.length; i++) {
+      await openSharedAwardCeremonyModal(list[i], i, list.length, ceremonyData.marketRoll, ceremonyData.tier);
+    }
+  }
+
   function openSharedStockShopModal(player) {
     return runHostPrompt('stock_shop', { cash: player.cash, actorName: player.name }, {
       activePid: getOwnerPid(player),
@@ -1539,6 +1617,7 @@ window.PBJMain = (() => {
         <div class="detail-box"><h4>📜 国家施策・💡路線変更・🔀施策交換</h4>「空飛ぶ車販売国家」など11系統×3ランク。途中の<strong>「💡路線変更」</strong>でブームにより別の施策に変わったり、<strong>「🔀施策交換」</strong>で他プレイヤーと施策（ランク込み）を入れ替えられます！</div>
         <div class="detail-box"><h4>🏡 全12拠点・マップ上に旗が建つ！</h4>購入した拠点は早い者勝ちでマップ上の建物に自分の旗とポーランドボールが建ちます。「🏡 拠点一覧」からいつでも確認＆ジャンプ可能！</div>
         <div class="detail-box"><h4>⚖️ 約束手形・延滞ペナルティ・🏕️ 開拓地アルバイト</h4>手形は1枚<strong>$20,000</strong>借入 → 返済は常に<strong>$25,000</strong>（所持金が$25,000以上になると<strong>自動返済</strong>！）。チェックポイント（STOPマス）到着時に手形が残っていると<strong>延滞手形+1枚</strong>！ゴール手前の<strong>「決算日」</strong>で手形が残っていると<strong>「開拓地」ルート</strong>へ送られ、ルーレットのアルバイト（出目×$10,000）で<strong>完済するまでゴールできません</strong>！</div>
+        <div class="detail-box"><h4>🏆 特別賞の賞金 ＆ 1つずつ表彰式！</h4>ゴール後は「不動産王(+$150K)」「ベストパートナー＆仲間賞(+$120K)」「お宝コレクター賞(+$120K)」「波乱万丈賞(+$100K)」「開拓地サバイバー賞(+$80K)」を<strong>1つずつ表彰して賞金加算</strong>！そのあと最後に<strong>👑 大富豪キング＆総合ランキング</strong>を発表します！</div>
         <div class="detail-box"><h4>⏸ CPU確認モード</h4>CPUが止まった出来事は自動で消えず、「つぎへ ▶」を押すまで表示されます。急ぎたい時は上部の「⏸ CPU確認」で切替可能！</div>
       </div>
       <div class="modal-footer"><button id="btn-rules-ok" class="btn blue">わかった！</button></div>
@@ -1558,27 +1637,33 @@ window.PBJMain = (() => {
     settlement.rows.forEach((r) => {
       const card = document.createElement('div');
       card.className = 'podium-card' + (r.rank === 1 ? ' rank1' : '');
-      const medal = r.rank === 1 ? '👑 1位' : (r.rank === 2 ? '🥈 2位' : (r.rank === 3 ? '🥉 3位' : `${r.rank}位`));
+      const medal = r.rank === 1 ? '👑 1位 大富豪キング' : (r.rank === 2 ? '🥈 2位' : (r.rank === 3 ? '🥉 3位' : `${r.rank}位`));
       const goalTag = r.goalType === 'pioneer' ? '🏕️ 開拓地' : '👑 億万長者の丘';
+      const awardPill = (r.awardBonus || 0) > 0
+        ? `<div class="podium-award-pill">🏆 特別賞 +${D.formatMoney(r.awardBonus)}</div>`
+        : '';
       card.innerHTML = `
         <div class="podium-rank">${medal}</div>
         <canvas width="96" height="96"></canvas>
         <strong>${escapeHtml(r.name)}</strong>
         <div style="font-size:11px;font-weight:800;color:${r.goalType === 'pioneer' ? '#92400e' : '#a16207'};">${goalTag}</div>
+        ${awardPill}
         <div class="podium-total">${D.formatMoney(r.totalAssets)}</div>
       `;
       PB.renderBallToCanvas(card.querySelector('canvas'), r.countryId, r.rank === 1 ? 'happy' : 'normal', 0);
       podium.appendChild(card);
     });
 
-    $('awards-row').innerHTML = settlement.awards.map((a) =>
-      `<div class="award-chip">${a.title}：<strong>${escapeHtml(a.winner)}</strong>（${a.detail}）</div>`
-    ).join('');
+    $('awards-row').innerHTML = settlement.awards.map((a) => {
+      const cls = a.isGrand ? 'award-chip grand' : 'award-chip';
+      const prizeTxt = a.prize > 0 ? ` ＋${D.formatMoney(a.prize)}` : '';
+      return `<div class="${cls}">${a.title}：<strong>${escapeHtml(a.winner)}</strong>（${a.detail}${prizeTxt}）</div>`;
+    }).join('');
 
     $('settlement-table').innerHTML = `
       <thead>
         <tr>
-          <th>プレイヤー</th><th>現金</th><th>相棒</th><th>仲間</th><th>拠点売却</th><th>株換金</th><th>お宝</th><th>手形返済</th><th>総資産</th>
+          <th>プレイヤー</th><th>現金</th><th>相棒</th><th>仲間</th><th>拠点売却</th><th>株換金</th><th>お宝</th><th>手形返済</th><th>🏆 特別賞</th><th>総資産</th>
         </tr>
       </thead>
       <tbody>
@@ -1592,6 +1677,7 @@ window.PBJMain = (() => {
             <td>${D.formatMoney(r.stockSale)}</td>
             <td>${D.formatMoney(r.treasureSale)}</td>
             <td style="color:${r.noteRepay < 0 ? '#be123c' : '#64748b'}">${D.formatMoney(r.noteRepay)}</td>
+            <td class="award-col">${(r.awardBonus || 0) > 0 ? '+' + D.formatMoney(r.awardBonus) : '$0'}</td>
             <td class="total-col">${D.formatMoney(r.totalAssets)}</td>
           </tr>
         `).join('')}

@@ -762,13 +762,77 @@ html, body {
 .awards-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
 .award-chip { background: #1e293b; color: #fff; border: 2px solid #facc15; border-radius: 14px; padding: 8px 14px; font-size: 13px; font-weight: 800; }
 .award-chip strong { color: #fef08a; }
+.award-chip.grand {
+  background: linear-gradient(135deg, #f59e0b, #b45309);
+  border-color: #fef08a;
+  color: #fffbeb;
+  box-shadow: 0 4px 16px rgba(245, 158, 11, 0.45);
+  font-size: 14px;
+}
+.award-chip.grand strong { color: #fff; text-decoration: underline; }
+.podium-award-pill {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1.5px solid #f59e0b;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+/* 1-by-1 Award Ceremony Modal */
+.ceremony-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 10px 6px;
+}
+.ceremony-title {
+  margin: 2px 0 0;
+  font-size: clamp(22px, 3.6vw, 30px);
+  color: #92400e;
+  text-shadow: 0 2px 0 #fef08a;
+}
+.ceremony-winners {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 14px;
+  width: 100%;
+}
+.ceremony-winner-card {
+  background: linear-gradient(180deg, #fffdf5 0%, #fef3c7 100%);
+  border: 3px solid #f59e0b;
+  border-radius: 20px;
+  padding: 14px 20px;
+  min-width: 170px;
+  text-align: center;
+  box-shadow: 0 8px 20px rgba(180, 83, 9, 0.22);
+}
+.ceremony-winner-card canvas { display: block; margin: 0 auto 6px; }
+.ceremony-winner-name { font-size: 18px; font-weight: 900; color: #0f172a; }
+.ceremony-winner-detail { font-size: 12.5px; font-weight: 800; color: #92400e; margin-top: 2px; }
+.ceremony-prize {
+  background: linear-gradient(135deg, #16a34a, #15803d);
+  color: #fff;
+  border: 3px solid #fde047;
+  border-radius: 999px;
+  padding: 8px 20px;
+  font-size: 16px;
+  font-weight: 900;
+  box-shadow: 0 6px 14px rgba(22, 163, 74, 0.35);
+}
 
 .table-card { padding: 10px; }
 .table-scroll { overflow-x: auto; }
-.settlement-table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 680px; }
+.settlement-table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 740px; }
 .settlement-table th, .settlement-table td { padding: 8px 10px; border-bottom: 1px solid #e2d5b7; text-align: right; white-space: nowrap; }
 .settlement-table th:first-child, .settlement-table td:first-child { text-align: left; }
 .settlement-table th { background: #ede1c2; color: #78350f; font-weight: 900; }
+.settlement-table td.award-col { font-weight: 900; color: #b45309; }
 .settlement-table td.total-col { font-weight: 900; color: #166534; font-size: 15px; }
 .settlement-actions { display: flex; justify-content: center; }
 
