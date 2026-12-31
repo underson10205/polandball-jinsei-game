@@ -138,7 +138,8 @@ window.PBJNet = (() => {
           return;
         }
 
-        const entry = { conn, bcClientId: null, open: false, name: `${pid + 1}P` };
+        const metaName = (conn.metadata && conn.metadata.name) ? String(conn.metadata.name).trim().slice(0, 10) : '';
+        const entry = { conn, bcClientId: null, open: false, name: metaName || `${pid + 1}P` };
         guestConns.set(pid, entry);
 
         conn.on('open', () => {
@@ -237,7 +238,7 @@ window.PBJNet = (() => {
         }, 12000);
 
         peer.on('open', () => {
-          const conn = peer.connect(PEER_PREFIX + roomCode, { reliable: true });
+          const conn = peer.connect(PEER_PREFIX + roomCode, { reliable: true, metadata: { name: playerName } });
           hostConn = conn;
 
           conn.on('open', () => {

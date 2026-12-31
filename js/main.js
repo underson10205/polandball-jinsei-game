@@ -149,7 +149,7 @@ window.PBJMain = (() => {
       row.innerHTML = `
         <span class="slot-badge" style="background:${col.body}">${idx + 1}P</span>
         <div class="slot-meta">
-          <strong>${escapeHtml(s.name)} ${s.isCpu ? '🤖' : (s.isRemote ? '📱' : '👤')}</strong>
+          <strong>${escapeHtml(s.name)}${s.isCpu ? ' 🤖' : ''}</strong>
           <small>${country.name}</small>
         </div>
         <div class="slot-car-dots"></div>
@@ -192,7 +192,7 @@ window.PBJMain = (() => {
     });
 
     const target = lobbySlots[selectedSlotIdx];
-    $('picker-target-label').textContent = target ? `${selectedSlotIdx + 1}P選択中` : '';
+    $('picker-target-label').textContent = target ? `${target.name}（${selectedSlotIdx + 1}P）選択中` : '';
 
     // Country grid
     const grid = $('country-grid');
@@ -270,6 +270,7 @@ window.PBJMain = (() => {
         const name = ($('input-player-name').value || 'ゲスト').trim();
         const res = await N.joinRoom(code, name);
         enterLobbyRoom('guest');
+        N.sendToHost({ type: 'hello', name });
         $('display-room-code').textContent = code;
         $('room-status-text').textContent = `参加完了！（あなたは ${res.pid + 1}P）ホストの開始を待機中...`;
       } catch (err) {
