@@ -361,6 +361,9 @@ window.PBJBoard = (() => {
     drawRouteBanner(c, 2860, 815, '🎡 万博＆仲間', '#db2777');
     drawRouteBanner(c, 2890, 1390, '🎲 大逆転', '#d97706');
 
+    drawRouteBanner(c, 748, 210, '👑 億万長者の道', '#ca8a04');
+    drawRouteBanner(c, 815, 625, '🏕️ 開拓地ルート（返済不能）', '#92400e');
+
     // 7. Printed classic colorful Game of Life tiles!
     for (const t of data.TILE_LIST) {
       drawPrintedTile(c, t);
@@ -534,12 +537,15 @@ window.PBJBoard = (() => {
     policy_upgrade: { fill: '#4f46e5', top: '#a5b4fc', border: '#fde047', text: '#ffffff', icon: '⬆️' },
     stock_shop: { fill: '#0d9488', top: '#5eead4', border: '#ffffff', text: '#ffffff', icon: '📈' },
     stock_div_2x: { fill: '#059669', top: '#6ee7b7', border: '#fde047', text: '#ffffff', icon: '💹' },
-    roulette_gamble: { fill: '#d97706', top: '#fde047', border: '#ffffff', text: '#ffffff', icon: '🎡' }
+    roulette_gamble: { fill: '#d97706', top: '#fde047', border: '#ffffff', text: '#ffffff', icon: '🎡' },
+    stop_reckoning: { fill: '#991b1b', top: '#fca5a5', border: '#fde047', text: '#ffffff', icon: '⚖️' },
+    pioneer_event: { fill: '#a16207', top: '#fcd34d', border: '#fef3c7', text: '#ffffff', icon: '🪓' },
+    goal_pioneer: { fill: '#78350f', top: '#f59e0b', border: '#fde68a', text: '#ffffff', icon: '🏕️' }
   };
 
   function drawPrintedTile(c, t) {
     const st = TILE_STYLES[t.type] || TILE_STYLES.good;
-    const isBig = t.type === 'start' || t.type === 'goal' || t.type.startsWith('stop_');
+    const isBig = t.type === 'start' || t.type === 'goal' || t.type === 'goal_pioneer' || t.type.startsWith('stop_');
     const w = isBig ? 90 : 72;
     const h = isBig ? 64 : 52;
 
@@ -758,6 +764,31 @@ window.PBJBoard = (() => {
         c.beginPath(); c.moveTo(tx - 15, -22); c.lineTo(tx, tx === 0 ? -70 : -52); c.lineTo(tx + 15, -22); c.closePath(); c.fill(); c.stroke();
       }
       c.font = '26px sans-serif'; c.textAlign = 'center'; c.fillText('👑', 0, -82);
+    } else if (b.type === 'pioneer_camp') {
+      // Cozy log cabin
+      c.fillStyle = '#92400e'; c.strokeStyle = '#451a03'; c.lineWidth = 2.5;
+      roundRect(c, -40, -14, 52, 30, 5); c.fill(); c.stroke();
+      // Roof
+      c.fillStyle = '#b45309';
+      c.beginPath(); c.moveTo(-46, -12); c.lineTo(-14, -36); c.lineTo(18, -12); c.closePath(); c.fill(); c.stroke();
+      // Warm doorway
+      c.fillStyle = '#fef3c7';
+      roundRect(c, -21, -1, 14, 17, 3); c.fill(); c.stroke();
+      // Tent next to cabin
+      c.fillStyle = '#f59e0b';
+      c.beginPath(); c.moveTo(14, 14); c.lineTo(30, -14); c.lineTo(46, 14); c.closePath(); c.fill(); c.stroke();
+      c.fillStyle = '#78350f';
+      c.beginPath(); c.moveTo(25, 14); c.lineTo(30, -2); c.lineTo(35, 14); c.closePath(); c.fill();
+      // Animated campfire with crossed logs clearly beside the cabin
+      const flicker = 1 + Math.sin(nowSec * 9) * 0.14;
+      c.save();
+      c.translate(-56, 4);
+      c.fillStyle = 'rgba(251, 146, 60, 0.4)';
+      c.beginPath(); c.arc(0, 0, 15 * flicker, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = '#78350f'; c.lineWidth = 4; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(-8, 10); c.lineTo(8, 2); c.moveTo(-8, 2); c.lineTo(8, 10); c.stroke();
+      c.font = '20px sans-serif'; c.textAlign = 'center'; c.fillText('🔥', 0, 4);
+      c.restore();
     }
     if (b.label) {
       c.font = '900 13px "M PLUS Rounded 1c", system-ui, sans-serif';

@@ -68,8 +68,14 @@ for (const t of D.TILE_LIST) {
       assert(t.next.includes(o.nextTileId), `branchOption ${o.nextTileId} missing from next[]`);
     }
   }
-  assert(canReach(t.id, 'goal'), `Tile ${t.id} cannot reach goal!`);
+  assert(
+    canReach(t.id, 'goal') || canReach(t.id, 'goal_pioneer'),
+    `Tile ${t.id} cannot reach either goal or goal_pioneer!`
+  );
 }
+
+assert(canReach('stop_reckoning', 'goal'), 'stop_reckoning must reach goal (Millionaire Hill)');
+assert(canReach('stop_reckoning', 'goal_pioneer'), 'stop_reckoning must reach goal_pioneer (Pioneer Frontier)');
 
 for (const o of D.START_BRANCH_OPTIONS) assert(canReach(o.nextTileId, 'merge_1'), `Start branch ${o.id} failed merge_1`);
 for (const o of D.MID_BRANCH_OPTIONS) assert(canReach(o.nextTileId, 'merge_2'), `Mid branch ${o.id} failed merge_2`);
@@ -102,7 +108,7 @@ for (const base of D.BASES) {
     assert(d >= 85, `Base ${base.id} too close to tile ${t.id} (${Math.round(d)}px)`);
   }
 }
-console.log('All 12 on-map Bases & 290 tiles spatial clearance: PASS');
+console.log(`All 12 on-map Bases & ${D.TILE_LIST.length} tiles spatial clearance: PASS`);
 
 console.log('\n=== 2. 10 Full 4-Player CPU Playthroughs (Long 6-Panel Game) ===');
 const aggEvents = {};
@@ -158,9 +164,80 @@ const req = [
   'late_space', 'late_festival', 'late_jackpot',
   'policy_chosen', 'policy_upgrade', 'partner', 'ally', 'ally_double',
   'house_buy', 'stock_buy', 'stock_div', 'stock_div_2x',
-  'treasure', 'payday_pass', 'roulette_gamble', 'goal', 'license_fee'
+  'treasure', 'payday_pass', 'roulette_gamble', 'reckoning', 'goal', 'license_fee'
 ];
 for (const m of req) {
   assert(aggEvents[m] > 0, `Mechanic ${m} never fired!`);
 }
 console.log('ALL 6-panel deluxe mechanics verified: PASS');
+
+console.log('\n=== 3. Deterministic Day of Reckoning & Pioneer Frontier Tests ===');
+assert.equal(D.NOTE_VALUE, 20000);
+assert.equal(D.NOTE_REPAY, 20000);
+assert.equal(D.NOTE_REPAY_RECKONING, 25000);
+
+// 3a. Early voluntary repayNote before reckoning costs $20,000
+{
+  const st = E.createInitialState([{ name: 'Tester', countryId: 'poland', colorIdx: 0, isCpu: false }], 42);
+  const p = st.players[0];
+  p.cash = 50000;
+  p.notes = 2;
+  assert.equal(E.repayNote(st, 0), true);
+  assert.equal(p.cash, 30000, 'Early repayNote must deduct $20,000');
+  assert.equal(p.notes, 1);
+  assert.equal(p.stats.notesRepaid, 1);
+}
+
+// 3b. Landing on stop_reckoning with notes = 0 routes to mil_0
+{
+  const st = E.createInitialState([{ name: 'Clean', countryId: 'japan', colorIdx: 1, isCpu: false }], 1);
+  const p = st.players[0];
+  p.tileId = 'fin_26';
+  p.cash = 50000;
+  p.notes = 0;
+  await E.runTurn(st, {}, () => 0.5);
+  assert.equal(p.tileId, 'stop_reckoning');
+  assert.equal(p.passedReckoning, true);
+  assert.equal(p.pendingNext, 'mil_0');
+  assert.equal(p.cash, 50000);
+}
+
+// 3c. Landing on stop_reckoning with notes = 2, cash = 60000 pays $50,000 ($25K * 2) -> mil_0
+{
+  const st = E.createInitialState([{ name: 'Payer', countryId: 'usa', colorIdx: 2, isCpu: false }], 1);
+  const p = st.players[0];
+  p.tileId = 'fin_26';
+  p.cash = 60000;
+  p.notes = 2;
+  await E.runTurn(st, {}, () => 0.5);
+  assert.equal(p.tileId, 'stop_reckoning');
+  assert.equal(p.cash, 10000, 'Reckoning must deduct $25,000 x 2 = $50,000');
+  assert.equal(p.notes, 0);
+  assert.equal(p.pendingNext, 'mil_0');
+  assert.equal(st.eventsFired.reckoning_paid, 1);
+}
+
+// 3d. Landing on stop_reckoning with notes = 3, cash = 20000 (needs $75,000) -> wipe & route to pio_0 -> goal_pioneer
+{
+  const st = E.createInitialState([{ name: 'Pioneer', countryId: 'france', colorIdx: 3, isCpu: false }], 1);
+  const p = st.players[0];
+  p.tileId = 'fin_26';
+  p.cash = 20000;
+  p.notes = 3;
+  await E.runTurn(st, {}, () => 0.5);
+  assert.equal(p.tileId, 'stop_reckoning');
+  assert.equal(p.cash, 0, 'Unpayable reckoning must forfeit cash');
+  assert.equal(p.notes, 0, 'Unpayable reckoning must wipe debt cleanly');
+  assert.equal(p.pendingNext, 'pio_0');
+  assert.equal(st.eventsFired.pioneer_exile, 1);
+
+  // Roll 9 (rng=0.89) from stop_reckoning -> steps through pio_0..pio_2 and stops cleanly at goal_pioneer
+  await E.runTurn(st, {}, () => 0.89);
+  assert.equal(p.tileId, 'goal_pioneer');
+  assert.equal(p.finished, true);
+  assert.equal(p.goalType, 'pioneer');
+  assert.equal(p.cash, D.PIONEER_FINISH_BONUS);
+  const settlement = await E.computeSettlement(st, {}, () => 0.5);
+  assert(settlement.awards.some((a) => a.title.includes('開拓地サバイバー')), 'Pioneer Survivor award missing');
+}
+console.log('Day of Reckoning ($20K early / $25K mandatory / 開拓地 exile & goal): PASS');

@@ -310,6 +310,15 @@ window.PBJData = (() => {
     { title: '投資先がまさかのペンギン島！', text: '可愛かったけど収益はゼロだった…。', delta: -40000 }
   ];
 
+  // Frontier recovery events for players routed to 開拓地 after Day of Reckoning
+  const PIONEER_EVENTS = [
+    { title: '開拓地で薪割りバイト！', text: 'ポーランドボール仲間と汗をかいて日当ゲット！', delta: 15000 },
+    { title: '清流で砂金を発見！', text: 'バケツを振っていたらキラッと光る粒が！', delta: 30000 },
+    { title: '開拓村の収穫祭に出店！', text: '手作りピエロギとたこ焼きが大好評！', delta: 20000 },
+    { title: '廃鉱の奥からレア鉱石！', text: '開拓仲間と掘り当てた鉱石が高値で売れた！', delta: 40000 },
+    { title: '焚き火トレードで大成功！', text: '旅の商人と物々交換して思わぬお小遣い！', delta: 10000 }
+  ];
+
   // Three 3-way branch option sets!
   const START_BRANCH_OPTIONS = [
     { id: 'research', nextTileId: 'r1a_0', title: '先端研究コース', badge: '高収入・ハイテク', icon: '🎓', color: '#2563eb', costText: '研究費 -$40,000', desc: '研究費を払って最先端ラボへ！空飛ぶ車・AI・月面リゾートなど超高収入の国家施策から選べる！' },
@@ -374,7 +383,10 @@ window.PBJData = (() => {
     stop_house: { label: 'STOP', sublabel: '拠点展示場' },
     stop_policy_change: { label: 'STOP', sublabel: '昇格or変更' },
     stop_split2: { label: 'STOP', sublabel: '第2の3分岐' },
-    stop_split3: { label: 'STOP', sublabel: '第3の3分岐' }
+    stop_split3: { label: 'STOP', sublabel: '第3の3分岐' },
+    stop_reckoning: { label: 'STOP', sublabel: '決算日$25K' },
+    pioneer_event: { label: '開拓地', sublabel: '再起イベント' },
+    goal_pioneer: { label: '開拓地', sublabel: '再出発ゴール' }
   };
 
   const rawTiles = [];
@@ -557,9 +569,9 @@ window.PBJData = (() => {
     'p5', 'merge_3'
   );
 
-  // ---- FINAL GOLDEN HIGHWAY (Panel 6 — 32 tiles to GOAL!) ----
+  // ---- FINAL GOLDEN HIGHWAY (Panel 6 — 27 tiles to Day of Reckoning STOP!) ----
   addChain('fin',
-    [[1985, 745], [1690, 745], [1690, 1345], [235, 1345], [235, 820], [1425, 820], [1425, 345], [490, 345]],
+    [[1985, 745], [1690, 745], [1690, 1345], [235, 1345], [235, 820], [1425, 820], [1425, 345], [1340, 345]],
     [
       { id: 'merge_3', type: 'good', label: 'AREA 6へ', sublabel: '黄金街道' },
       'good', 'payday', 'happening', 'treasure', 'ally', 'stock_div_2x',
@@ -567,14 +579,38 @@ window.PBJData = (() => {
       'good', 'payday', 'roulette_gamble', 'happening', 'policy_upgrade', 'ally_double', 'treasure',
       'payday', 'high_risk', 'good', 'stock_div_2x',
       { id: 'stop_policy_change_2', type: 'stop_policy_change', label: 'STOP', sublabel: '最終転換所' },
-      'good', 'payday', 'happening', 'treasure', 'roulette_gamble', 'ally', 'good', 'payday',
-      'happening', 'good', 'treasure', 'good'
+      'good', 'payday', 'happening', 'treasure', 'roulette_gamble', 'ally', 'good'
     ],
+    'p6', 'stop_reckoning'
+  );
+
+  // ---- DAY OF RECKONING (Mandatory Final Debt Settlement STOP!) ----
+  rawTiles.push({
+    id: 'stop_reckoning', x: 1175, y: 345, type: 'stop_reckoning', label: 'STOP', sublabel: '決算日',
+    region: 'p6', next: ['mil_0', 'pio_0']
+  });
+
+  // Upper lane: Debt-free or fully repaid -> Millionaire's Hill
+  addChain('mil',
+    [[1020, 275], [475, 275]],
+    ['good', 'payday', 'treasure', 'good', 'good'],
     'p6', 'goal'
   );
 
   rawTiles.push({
-    id: 'goal', x: 325, y: 345, type: 'goal', label: 'GOAL', sublabel: '億万長者の丘',
+    id: 'goal', x: 325, y: 275, type: 'goal', label: 'GOAL', sublabel: '億万長者の丘',
+    region: 'p6', next: []
+  });
+
+  // Lower lane: Unable to pay $25,000/note at Day of Reckoning -> Pioneer Frontier (開拓地)
+  addChain('pio',
+    [[1055, 470], [890, 555], [725, 555]],
+    ['pioneer_event', 'pioneer_event', 'pioneer_event'],
+    'p6', 'goal_pioneer'
+  );
+
+  rawTiles.push({
+    id: 'goal_pioneer', x: 555, y: 555, type: 'goal_pioneer', label: '開拓地', sublabel: '再出発ゴール',
     region: 'p6', next: []
   });
 
@@ -622,7 +658,7 @@ window.PBJData = (() => {
     { x: 4920, y: 1105, scale: 1.0, snow: true, color: '#6f8096' },
     { x: 4910, y: 580, scale: 0.95, snow: false, color: '#b48a5a' },
     { x: 2250, y: 410, scale: 1.0, snow: true, color: '#78899f' },
-    { x: 680, y: 585, scale: 1.05, snow: false, color: '#8d7b5d' }
+    { x: 225, y: 600, scale: 0.95, snow: false, color: '#8d7b5d' }
   ];
 
   const BUILDINGS = [
@@ -633,7 +669,8 @@ window.PBJData = (() => {
     { x: 4030, y: 2370, type: 'bank', label: '中央証券所' },
     { x: 4920, y: 2040, type: 'temple', label: '古代神殿' },
     { x: 3150, y: 1060, type: 'bank', label: '宇宙港管制局' },
-    { x: 240, y: 215, type: 'palace', label: '億万長者の宮殿' }
+    { x: 185, y: 310, type: 'palace', label: '億万長者の宮殿' },
+    { x: 410, y: 555, type: 'pioneer_camp', label: '開拓地キャンプ' }
   ];
 
   const TREES = [
@@ -649,7 +686,7 @@ window.PBJData = (() => {
     { x: 2420, y: 415, kind: 'pine', s: 0.9 }, { x: 2970, y: 415, kind: 'oak', s: 0.9 },
     { x: 2400, y: 1060, kind: 'oak', s: 0.9 }, { x: 2970, y: 1060, kind: 'oak', s: 0.9 },
     { x: 640, y: 1080, kind: 'oak', s: 0.95 }, { x: 1320, y: 1080, kind: 'oak', s: 0.9 },
-    { x: 1200, y: 585, kind: 'oak', s: 0.9 }, { x: 480, y: 585, kind: 'pine', s: 0.9 }
+    { x: 1200, y: 585, kind: 'oak', s: 0.9 }, { x: 345, y: 455, kind: 'pine', s: 0.9 }
   ];
 
   // Utility helpers
@@ -673,14 +710,16 @@ window.PBJData = (() => {
     BOARD_W, BOARD_H, TABLE_MARGIN_X, TABLE_MARGIN_Y, ROULETTE_WELL,
     PANELS, CONNECTORS,
     CAR_COLORS, PLAYABLE_COUNTRIES, POLICIES, PARTNERS, ALLIES, BASES, STOCKS, TREASURES,
-    GOOD_EVENTS, HAPPENING_EVENTS, HIGH_RISK_EVENTS,
+    GOOD_EVENTS, HAPPENING_EVENTS, HIGH_RISK_EVENTS, PIONEER_EVENTS,
     START_BRANCH_OPTIONS, MID_BRANCH_OPTIONS, LATE_BRANCH_OPTIONS,
     TILES, TILE_LIST,
     RIVERS, LAKES, MOUNTAINS, BUILDINGS, TREES,
     START_CASH: 20000,
     RESEARCH_TUITION: 40000,
     NOTE_VALUE: 20000,
-    NOTE_REPAY: 25000,
+    NOTE_REPAY: 20000,
+    NOTE_REPAY_RECKONING: 25000,
+    PIONEER_FINISH_BONUS: 20000,
     PARTNER_GOAL_BONUS: 100000,
     ALLY_GOAL_BONUS: 50000,
     PARTNER_GIFT_PER_PLAYER: 20000,

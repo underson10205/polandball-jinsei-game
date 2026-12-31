@@ -767,13 +767,14 @@ window.PBJMain = (() => {
     if (payload.canRepayNote) {
       const noteBtn = document.createElement('button');
       noteBtn.className = 'btn sm gold';
-      noteBtn.textContent = `💳 手形返済 (${payload.notesCount}枚)`;
+      noteBtn.textContent = `💳 手形返済 (${payload.repayCostText || '$20K'}・残${payload.notesCount}枚)`;
       noteBtn.onclick = () => { A.click(); sendAction('repay_note'); };
       box.appendChild(noteBtn);
     }
   }
 
   function emitTurnDock(promptId, player) {
+    const repayRate = player.passedReckoning ? D.NOTE_REPAY_RECKONING : D.NOTE_REPAY;
     const payload = {
       promptId,
       activeIdx: player.idx,
@@ -783,7 +784,8 @@ window.PBJMain = (() => {
       finished: player.finished,
       needStartBranch: player.tileId === 'start' && !player.pendingNext,
       canBuyStock: player.cash >= 50000 && player.stocks.length < 9,
-      canRepayNote: player.notes > 0 && player.cash >= D.NOTE_REPAY,
+      canRepayNote: player.notes > 0 && player.cash >= repayRate,
+      repayCostText: repayRate === D.NOTE_VALUE ? '$20K' : '$25K',
       notesCount: player.notes
     };
     if (mode === 'host') N.broadcast({ type: 'ui_turn_dock', payload });
@@ -1429,11 +1431,12 @@ window.PBJMain = (() => {
   function showPlayerDetail(p) {
     const pol = p.policyId ? D.getPolicyRankData(p.policyId, p.policyRank) : null;
     const ownedBases = (p.baseIds || []).map((id) => D.getBaseById(id)).filter(Boolean);
+    const goalLabel = p.finished ? (p.goalType === 'pioneer' ? ' ／ 🏕️ 開拓地ゴール' : ' ／ 👑 億万長者の丘ゴール') : '';
     const m = showModal(`
       <div class="modal-head">
         <span class="modal-badge">${p.idx + 1}P 資産・カード明細</span>
         <h3>${escapeHtml(p.name)}（${D.getCountryById(p.countryId).name}）</h3>
-        <p>現金：<strong>${D.formatMoney(p.cash)}</strong> ／ 約束手形：${p.notes}枚（返済額 ${D.formatMoney(p.notes * D.NOTE_REPAY)}）</p>
+        <p>現金：<strong>${D.formatMoney(p.cash)}</strong> ／ 約束手形：${p.notes}枚（事前返済 ${D.formatMoney(p.notes * D.NOTE_REPAY)} ／ 決算日 ${D.formatMoney(p.notes * D.NOTE_REPAY_RECKONING)}）${goalLabel}</p>
       </div>
       <div class="detail-grid">
         <div class="detail-box">
@@ -1469,6 +1472,7 @@ window.PBJMain = (() => {
         <div class="detail-box"><h4>🗺️ 全6エリア接続ボード ＆ 3回の3ルート分岐</h4>約290マス（1人あたり約160マス走行！）の長旅！序盤・中盤・終盤の3箇所でそれぞれ3ルートから進路を選べます。</div>
         <div class="detail-box"><h4>📜 国家施策（職業の代わり）</h4>「空飛ぶ車販売国家」など11系統×3ランク。給料日通過で収入（ぴったり停止1.5倍！）、他人の出目連動ライセンス料あり。</div>
         <div class="detail-box"><h4>🏡 全12拠点・マップ上に旗が建つ！</h4>購入した拠点は早い者勝ちでマップ上の建物に自分の旗とポーランドボールが建ちます。「🏡 拠点一覧」からいつでも確認＆ジャンプ可能！</div>
+        <div class="detail-box"><h4>⚖️ 決算日 ＆ 🏕️ 開拓地</h4>手形は事前返済なら1枚<strong>$20,000</strong>ですが、ゴール手前の<strong>「決算日」STOPマス</strong>では利息込みで1枚<strong>$25,000</strong>の返済が必要です。支払えないと借金帳消しと引き換えに<strong>「開拓地」ルート</strong>へ送られます！</div>
         <div class="detail-box"><h4>⏸ CPU確認モード</h4>CPUが止まった出来事は自動で消えず、「つぎへ ▶」を押すまで表示されます。急ぎたい時は上部の「⏸ CPU確認」で切替可能！</div>
       </div>
       <div class="modal-footer"><button id="btn-rules-ok" class="btn blue">わかった！</button></div>
@@ -1489,10 +1493,12 @@ window.PBJMain = (() => {
       const card = document.createElement('div');
       card.className = 'podium-card' + (r.rank === 1 ? ' rank1' : '');
       const medal = r.rank === 1 ? '👑 1位' : (r.rank === 2 ? '🥈 2位' : (r.rank === 3 ? '🥉 3位' : `${r.rank}位`));
+      const goalTag = r.goalType === 'pioneer' ? '🏕️ 開拓地' : '👑 億万長者の丘';
       card.innerHTML = `
         <div class="podium-rank">${medal}</div>
         <canvas width="96" height="96"></canvas>
         <strong>${escapeHtml(r.name)}</strong>
+        <div style="font-size:11px;font-weight:800;color:${r.goalType === 'pioneer' ? '#92400e' : '#a16207'};">${goalTag}</div>
         <div class="podium-total">${D.formatMoney(r.totalAssets)}</div>
       `;
       PB.renderBallToCanvas(card.querySelector('canvas'), r.countryId, r.rank === 1 ? 'happy' : 'normal', 0);
@@ -1512,7 +1518,7 @@ window.PBJMain = (() => {
       <tbody>
         ${settlement.rows.map((r) => `
           <tr>
-            <td><strong>${r.rank}位 ${escapeHtml(r.name)}</strong></td>
+            <td><strong>${r.rank}位 ${escapeHtml(r.name)}</strong> <span style="font-size:11px;color:${r.goalType === 'pioneer' ? '#92400e' : '#a16207'};">${r.goalType === 'pioneer' ? '🏕️開拓地' : '👑丘'}</span></td>
             <td>${D.formatMoney(r.cash)}</td>
             <td>${D.formatMoney(r.partnerBonus)}</td>
             <td>${D.formatMoney(r.allyBonus)}</td>
