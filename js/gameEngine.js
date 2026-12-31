@@ -34,6 +34,8 @@ window.PBJEngine = (() => {
       countryId: cfg.countryId || data.PLAYABLE_COUNTRIES[idx % data.PLAYABLE_COUNTRIES.length].id,
       colorIdx: cfg.colorIdx ?? idx,
       isCpu: Boolean(cfg.isCpu),
+      isRemote: Boolean(cfg.isRemote),
+      remotePid: typeof cfg.remotePid === 'number' ? cfg.remotePid : (cfg.isCpu ? -1 : 0),
       cash: data.START_CASH,
       notes: 0,
       policyId: null,

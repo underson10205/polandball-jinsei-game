@@ -21,6 +21,29 @@ window.PBJMain = (() => {
   let pendingSpinTrigger = null;
   let cpuPauseEnabled = true; // Pause on CPU turn results until user presses Next!
 
+  // Online full-screen mirroring state
+  let nextPromptId = 1;
+  let activePrompt = null; // { id, activePid, allowAnyHuman, resolve, onDockAction, fallbackValue }
+  let currentModalPromptId = null;
+  let currentModalCleanup = null;
+  let currentRoulettePromptId = null;
+
+  function getMyPid() {
+    return mode === 'guest' ? N.getMyPid() : 0;
+  }
+
+  function getOwnerPid(player) {
+    if (!player) return 0;
+    if (player.isCpu) return -1;
+    return typeof player.remotePid === 'number' ? player.remotePid : 0;
+  }
+
+  function canAct(activePid, allowAnyHuman = false) {
+    if (mode === 'solo' || mode === null) return true;
+    if (allowAnyHuman) return true;
+    return getMyPid() === activePid;
+  }
+
   // ==================== HELPERS ====================
   function showScreen(id) {
     document.querySelectorAll('.screen').forEach((s) => s.classList.remove('active'));
@@ -317,12 +340,43 @@ window.PBJMain = (() => {
     });
     N.on('peerLeave', (pid) => {
       if (mode !== 'host') return;
-      lobbySlots = lobbySlots.filter((s) => s.remotePid !== pid);
-      N.broadcast({ type: 'lobby_state', slots: lobbySlots });
-      renderLobby();
+      if (gameState && gameState.phase === 'playing') {
+        const leftPlayer = gameState.players.find((p) => p.remotePid === pid);
+        if (leftPlayer) {
+          leftPlayer.isCpu = true;
+          leftPlayer.isRemote = false;
+          leftPlayer.remotePid = -1;
+          gameState.log.unshift({ round: gameState.round, text: `⚠️ ${leftPlayer.name} が切断されたためCPUに引き継ぎました`, tone: 'warn' });
+          B.syncState(gameState);
+          renderHUD();
+          renderPlayerTrays();
+          renderLog();
+          N.broadcast({ type: 'state_sync', state: gameState });
+        }
+        if (activePrompt && activePrompt.activePid === pid) {
+          const fn = activePrompt.resolve;
+          const fb = activePrompt.fallbackValue;
+          activePrompt = null;
+          fn(fb);
+        }
+      } else {
+        lobbySlots = lobbySlots.filter((s) => s.remotePid !== pid);
+        N.broadcast({ type: 'lobby_state', slots: lobbySlots });
+        renderLobby();
+      }
     });
     N.on('message', (msg, fromPid) => {
+      if (!msg) return;
       if (mode === 'host') {
+        if (msg.type === 'hello') {
+          const slot = lobbySlots.find((s) => s.remotePid === fromPid);
+          if (slot && msg.name) {
+            slot.name = String(msg.name).slice(0, 10);
+            N.broadcast({ type: 'lobby_state', slots: lobbySlots });
+            renderLobby();
+          }
+          return;
+        }
         if (msg.type === 'lobby_pick') {
           const slot = lobbySlots.find((s) => s.remotePid === fromPid);
           if (slot) {
@@ -331,10 +385,23 @@ window.PBJMain = (() => {
             N.broadcast({ type: 'lobby_state', slots: lobbySlots });
             renderLobby();
           }
+          return;
+        }
+        if (msg.type === 'prompt_reply') {
+          if (activePrompt && activePrompt.id === msg.promptId && (activePrompt.allowAnyHuman || fromPid === activePrompt.activePid)) {
+            activePrompt.resolve(msg.value);
+          }
+          return;
+        }
+        if (msg.type === 'dock_action') {
+          if (activePrompt && activePrompt.id === msg.promptId && fromPid === activePrompt.activePid && activePrompt.onDockAction) {
+            activePrompt.onDockAction(msg);
+          }
+          return;
         }
         return;
       }
-      // Guest messages
+      // Guest messages — mirror active player's screen live!
       if (msg.type === 'lobby_state') {
         lobbySlots = msg.slots || [];
         const myIdx = lobbySlots.findIndex((s) => s.remotePid === N.getMyPid());
@@ -343,6 +410,7 @@ window.PBJMain = (() => {
       } else if (msg.type === 'game_start') {
         gameState = msg.state;
         enterBoardView();
+        A.playBgm('board1');
       } else if (msg.type === 'state_sync') {
         gameState = msg.state;
         B.syncState(gameState);
@@ -350,16 +418,49 @@ window.PBJMain = (() => {
         renderPlayerTrays();
         renderLog();
         if (gameState.phase === 'settlement' && gameState.settlement) {
+          closeSharedModal(null);
+          $('roulette-overlay').classList.add('hidden');
           showSettlement(gameState.settlement);
         }
+      } else if (msg.type === 'cam_focus_player') {
+        cancelIntroCam();
+        B.focusPlayer(msg.pIdx, false);
+        updateCamButtons('follow');
+      } else if (msg.type === 'base_bought') {
+        cancelIntroCam();
+        B.focusBase(msg.baseId);
+        B.spawnConfettiAt(msg.x, msg.y, 34);
+        A.coin();
+        updateCamButtons('manual');
+      } else if (msg.type === 'payday_fx') {
+        A.payday();
+        B.spawnConfetti(msg.pIdx, msg.exact ? 26 : 12);
       } else if (msg.type === 'step') {
-        B.animateCarHop(msg.pIdx, msg.from, msg.to, 260);
+        A.carStep(msg.pIdx);
+        B.animateCarHop(msg.pIdx, msg.from, msg.to, msg.durationMs || 210);
       } else if (msg.type === 'popup') {
         B.spawnPopup(msg.pIdx, msg.text, msg.color, msg.mood);
+        if (msg.text && msg.text.startsWith('+')) A.coin();
+        else if (msg.text && msg.text.startsWith('-')) A.bad();
       } else if (msg.type === 'confetti') {
         B.spawnConfetti(msg.pIdx, msg.count);
+      } else if (msg.type === 'ui_turn_dock') {
+        renderSharedTurnDock(msg.payload);
+      } else if (msg.type === 'ui_turn_dock_clear') {
+        clearTurnDock();
+      } else if (msg.type === 'ui_modal') {
+        renderSharedModal(msg.payload);
+      } else if (msg.type === 'ui_modal_picked') {
+        highlightModalPick(msg.promptId, msg.pickedKey);
+      } else if (msg.type === 'ui_modal_close') {
+        closeSharedModal(msg.promptId);
+      } else if (msg.type === 'ui_roulette_open') {
+        openSharedRouletteWait(msg);
+      } else if (msg.type === 'ui_roulette_spin') {
+        runSharedRouletteSpin(msg.title, msg.params, msg.promptId);
       } else if (msg.type === 'spin') {
-        openRouletteOverlay(msg.title, msg.params, false);
+        // Legacy fallback
+        runSharedRouletteSpin(msg.title, msg.params, null);
       }
     });
   }
@@ -518,48 +619,175 @@ window.PBJMain = (() => {
     rouletteRaf = requestAnimationFrame(tick);
   }
 
-  function openRouletteOverlay(title, spinParams, waitForUserClick = false) {
+  // ==================== SHARED CLOSE-UP ROULETTE (HOST + ALL GUESTS) ====================
+  function openSharedRouletteWait(msg) {
+    const ov = $('roulette-overlay');
+    const btn = $('btn-spin-wheel');
+    const badge = $('roulette-result-badge');
+    currentRoulettePromptId = msg.promptId;
+    $('roulette-title').textContent = msg.title || `${msg.actorName} のルーレット！`;
+    badge.classList.add('hidden');
+    ov.classList.remove('hidden');
+    ensureRouletteLoop();
+
+    const interactive = canAct(msg.activePid, false);
+    if (interactive) {
+      btn.disabled = false;
+      btn.textContent = '🌀 ルーレットを回す！';
+      $('roulette-hint').textContent = '円盤を指／マウスで弾くか、ボタンを押して回そう！';
+      const trigger = () => {
+        if (!pendingSpinTrigger) return;
+        pendingSpinTrigger = null;
+        btn.disabled = true;
+        btn.textContent = '🌀 回転準備中...';
+        if (mode === 'guest') {
+          N.sendToHost({ type: 'prompt_reply', promptId: msg.promptId, value: 'spin' });
+        } else if (activePrompt && activePrompt.id === msg.promptId) {
+          activePrompt.resolve('spin');
+        }
+      };
+      pendingSpinTrigger = trigger;
+      btn.onclick = trigger;
+    } else {
+      pendingSpinTrigger = null;
+      btn.disabled = true;
+      btn.onclick = null;
+      btn.textContent = `⏳ ${msg.actorName || '相手'} の回転待ち…`;
+      $('roulette-hint').textContent = `👀 ${msg.actorName || '相手'} がルーレットを回します…`;
+    }
+  }
+
+  function runSharedRouletteSpin(title, spinParams, promptId = null) {
     return new Promise((resolve) => {
       const ov = $('roulette-overlay');
       const btn = $('btn-spin-wheel');
       const badge = $('roulette-result-badge');
-      $('roulette-title').textContent = title;
+      pendingSpinTrigger = null;
+      currentRoulettePromptId = promptId;
+      $('roulette-title').textContent = title || 'ルーレット！';
+      $('roulette-hint').textContent = '赤いゴム爪がカタカタ…どこで止まる！？';
+      btn.disabled = true;
+      btn.onclick = null;
+      btn.textContent = '🌀 回転中...';
       badge.classList.add('hidden');
       ov.classList.remove('hidden');
       ensureRouletteLoop();
 
-      const startActualSpin = () => {
-        pendingSpinTrigger = null;
-        btn.disabled = true;
-        btn.textContent = '🌀 回転中...';
-        $('roulette-hint').textContent = '赤いゴム爪がカタカタ…どこで止まる！？';
-        if (mode === 'host') {
-          N.broadcast({ type: 'spin', title, params: spinParams });
-        }
-        R.startSpin(spinParams, (result) => {
-          badge.textContent = String(result);
-          badge.classList.remove('hidden');
-          btn.textContent = `結果：${result}！`;
-          setTimeout(() => {
+      R.startSpin(spinParams, (result) => {
+        badge.textContent = String(result);
+        badge.classList.remove('hidden');
+        btn.textContent = `結果：${result}！`;
+        setTimeout(() => {
+          if (currentRoulettePromptId === promptId) {
             ov.classList.add('hidden');
-            resolve(result);
-          }, waitForUserClick ? 950 : 680);
-        });
-      };
-
-      if (waitForUserClick) {
-        btn.disabled = false;
-        btn.textContent = '🌀 ルーレットを回す！';
-        $('roulette-hint').textContent = '円盤を指／マウスで弾くか、ボタンを押して回そう！';
-        pendingSpinTrigger = startActualSpin;
-        btn.onclick = startActualSpin;
-      } else {
-        $('roulette-hint').textContent = '回転中…！';
-        btn.disabled = true;
-        btn.textContent = '🌀 回転中...';
-        setTimeout(startActualSpin, 220);
-      }
+            currentRoulettePromptId = null;
+          }
+          resolve(result);
+        }, 780);
+      });
     });
+  }
+
+  async function hostOpenRoulette(player, spinParams, waitForUserClick = false) {
+    const title = spinParams.label || `${player.name} のルーレット！`;
+    const promptId = nextPromptId++;
+    if (waitForUserClick) {
+      const activePid = getOwnerPid(player);
+      const waitMsg = { type: 'ui_roulette_open', promptId, activePid, actorName: player.name, title };
+      if (mode === 'host') N.broadcast(waitMsg);
+      await new Promise((resolve) => {
+        activePrompt = { id: promptId, activePid, allowAnyHuman: false, fallbackValue: 'spin', resolve };
+        openSharedRouletteWait(waitMsg);
+      });
+      activePrompt = null;
+    }
+    if (mode === 'host') {
+      N.broadcast({ type: 'ui_roulette_spin', promptId, title, params: spinParams });
+    }
+    await runSharedRouletteSpin(title, spinParams, promptId);
+  }
+
+  // ==================== SHARED TURN DOCK ====================
+  function clearTurnDock() {
+    $('turn-dock-buttons').innerHTML = '';
+  }
+
+  function renderSharedTurnDock(payload) {
+    const label = $('turn-dock-label');
+    const box = $('turn-dock-buttons');
+    box.innerHTML = '';
+
+    if (payload.finished) {
+      label.textContent = `👑 ${payload.activeIdx + 1}P ${payload.actorName}（ゴール済み）`;
+      return;
+    }
+    if (payload.isCpu) {
+      label.textContent = `🤖 ${payload.activeIdx + 1}P ${payload.actorName}（CPU思考中…）`;
+      return;
+    }
+
+    const interactive = canAct(payload.activePid, false);
+    label.textContent = interactive
+      ? `${payload.activeIdx + 1}P ${payload.actorName} のターン！`
+      : `👀 ${payload.activeIdx + 1}P ${payload.actorName} のターン！（操作待ち…）`;
+
+    if (!interactive) return;
+
+    const sendAction = (action) => {
+      if (mode === 'guest') {
+        N.sendToHost({ type: 'dock_action', promptId: payload.promptId, action });
+      } else if (activePrompt && activePrompt.id === payload.promptId && activePrompt.onDockAction) {
+        activePrompt.onDockAction({ action });
+      }
+    };
+
+    const spinBtn = document.createElement('button');
+    spinBtn.className = 'btn lg red';
+    spinBtn.textContent = payload.needStartBranch ? '🚦 進路を選んでスタート！' : '🎡 ルーレットを回す！';
+    spinBtn.onclick = () => {
+      A.click();
+      box.innerHTML = '';
+      if (mode === 'guest') {
+        N.sendToHost({ type: 'prompt_reply', promptId: payload.promptId, value: 'go' });
+      } else if (activePrompt && activePrompt.id === payload.promptId) {
+        activePrompt.resolve('go');
+      }
+    };
+    box.appendChild(spinBtn);
+
+    if (payload.canBuyStock) {
+      const stkBtn = document.createElement('button');
+      stkBtn.className = 'btn sm green';
+      stkBtn.textContent = '📈 株を買う ($50K)';
+      stkBtn.onclick = () => { A.click(); sendAction('buy_stock'); };
+      box.appendChild(stkBtn);
+    }
+
+    if (payload.canRepayNote) {
+      const noteBtn = document.createElement('button');
+      noteBtn.className = 'btn sm gold';
+      noteBtn.textContent = `💳 手形返済 (${payload.notesCount}枚)`;
+      noteBtn.onclick = () => { A.click(); sendAction('repay_note'); };
+      box.appendChild(noteBtn);
+    }
+  }
+
+  function emitTurnDock(promptId, player) {
+    const payload = {
+      promptId,
+      activeIdx: player.idx,
+      activePid: getOwnerPid(player),
+      actorName: player.name,
+      isCpu: player.isCpu,
+      finished: player.finished,
+      needStartBranch: player.tileId === 'start' && !player.pendingNext,
+      canBuyStock: player.cash >= 50000 && player.stocks.length < 9,
+      canRepayNote: player.notes > 0 && player.cash >= D.NOTE_REPAY,
+      notesCount: player.notes
+    };
+    if (mode === 'host') N.broadcast({ type: 'ui_turn_dock', payload });
+    renderSharedTurnDock(payload);
+    return payload;
   }
 
   // ==================== TURN LOOP (HOST / SOLO) ====================
@@ -572,18 +800,18 @@ window.PBJMain = (() => {
       renderPlayerTrays();
       const cur = gameState.players[gameState.turnIdx];
       B.focusPlayer(cur.idx, false);
-
-      // Update Turn Dock
-      $('turn-dock-label').textContent = cur.finished
-        ? `👑 ${cur.idx + 1}P ${cur.name}（ゴール済み）`
-        : `${cur.idx + 1}P ${cur.name} ${cur.isCpu ? '（CPU思考中…）' : 'のターン！'}`;
-      $('turn-dock-buttons').innerHTML = '';
+      updateCamButtons('follow');
+      if (mode === 'host') N.broadcast({ type: 'cam_focus_player', pIdx: cur.idx });
 
       if (!cur.isCpu && !cur.finished) {
         await waitHumanReadyToSpin(cur);
       } else {
+        emitTurnDock(0, cur);
         await delay(cur.finished ? 450 : 600);
       }
+
+      if (mode === 'host') N.broadcast({ type: 'ui_turn_dock_clear' });
+      clearTurnDock();
 
       await E.runTurn(gameState, buildEngineHooks(cur));
       broadcastState();
@@ -597,7 +825,6 @@ window.PBJMain = (() => {
       await delay(350);
     }
 
-    // Final Settlement!
     if (gameState.phase === 'playing' || !gameState.settlement) {
       A.playBgm('victory');
       const settlement = await E.computeSettlement(gameState, buildEngineHooks({ isCpu: false }));
@@ -609,54 +836,54 @@ window.PBJMain = (() => {
 
   function waitHumanReadyToSpin(player) {
     return new Promise((resolve) => {
-      const renderDockBtns = () => {
-        const box = $('turn-dock-buttons');
-        box.innerHTML = '';
-        const spinBtn = document.createElement('button');
-        spinBtn.className = 'btn lg red';
-        spinBtn.textContent = player.tileId === 'start' && !player.pendingNext ? '🚦 進路を選んでスタート！' : '🎡 ルーレットを回す！';
-        spinBtn.onclick = () => {
-          A.click();
-          box.innerHTML = '';
-          resolve();
-        };
-        box.appendChild(spinBtn);
+      let busySubModal = false;
+      const promptId = nextPromptId++;
+      const activePid = getOwnerPid(player);
 
-        if (player.cash >= 50000 && player.stocks.length < 9) {
-          const stkBtn = document.createElement('button');
-          stkBtn.className = 'btn sm green';
-          stkBtn.textContent = '📈 株を買う ($50K)';
-          stkBtn.onclick = async () => {
-            A.click();
-            const num = await openStockShopModal(player);
-            if (num) {
-              E.buyStock(gameState, player.idx, num, buildEngineHooks(player));
-              A.coin();
-              renderPlayerTrays();
-              renderLog();
-              broadcastState();
-            }
-            renderDockBtns();
-          };
-          box.appendChild(stkBtn);
-        }
-
-        if (player.notes > 0 && player.cash >= D.NOTE_REPAY) {
-          const noteBtn = document.createElement('button');
-          noteBtn.className = 'btn sm gold';
-          noteBtn.textContent = `💳 手形返済 (${player.notes}枚)`;
-          noteBtn.onclick = () => {
+      const handleDockAction = async (msg) => {
+        if (busySubModal) return;
+        if (msg.action === 'repay_note') {
+          E.repayNote(gameState, player.idx, buildEngineHooks(player));
+          A.coin();
+          broadcastState();
+          renderPlayerTrays();
+          renderLog();
+          emitTurnDock(promptId, player);
+        } else if (msg.action === 'buy_stock') {
+          busySubModal = true;
+          const savedPrompt = activePrompt;
+          const num = await openSharedStockShopModal(player);
+          if (num) {
+            E.buyStock(gameState, player.idx, num, buildEngineHooks(player));
             A.coin();
-            E.repayNote(gameState, player.idx, buildEngineHooks(player));
+            broadcastState();
             renderPlayerTrays();
             renderLog();
-            broadcastState();
-            renderDockBtns();
-          };
-          box.appendChild(noteBtn);
+          }
+          // Restore turn-dock prompt if player didn't disconnect
+          if (!player.isCpu) {
+            activePrompt = savedPrompt;
+            emitTurnDock(promptId, player);
+          } else {
+            savedPrompt.resolve('go');
+          }
+          busySubModal = false;
         }
       };
-      renderDockBtns();
+
+      activePrompt = {
+        id: promptId,
+        activePid,
+        allowAnyHuman: false,
+        fallbackValue: 'go',
+        onDockAction: handleDockAction,
+        resolve: () => {
+          activePrompt = null;
+          resolve();
+        }
+      };
+
+      emitTurnDock(promptId, player);
     });
   }
 
@@ -684,34 +911,38 @@ window.PBJMain = (() => {
         B.focusBase(base.id);
         B.spawnConfettiAt(base.x, base.y, 34);
         updateCamButtons('manual');
+        if (mode === 'host') N.broadcast({ type: 'base_bought', baseId: base.id, x: base.x, y: base.y });
       },
       onPaydayFx: (p, amt, exact) => {
         A.payday();
         B.spawnConfetti(p.idx, exact ? 26 : 12);
+        if (mode === 'host') N.broadcast({ type: 'payday_fx', pIdx: p.idx, exact });
       },
       onSpin: async (p, spinParams) => {
-        const title = spinParams.label || `${p.name} のルーレット！`;
         const isHumanWait = !p.isCpu && !spinParams.label;
-        await openRouletteOverlay(title, spinParams, isHumanWait);
+        await hostOpenRoulette(p, spinParams, isHumanWait);
         B.focusPlayer(p.idx ?? 0, false);
+        updateCamButtons('follow');
+        if (mode === 'host') N.broadcast({ type: 'cam_focus_player', pIdx: p.idx ?? 0 });
         await delay(180);
       },
       onStep: async (pIdx, fromId, toId) => {
+        const durationMs = activePlayer.isCpu ? 150 : 210;
         A.carStep(pIdx);
-        if (mode === 'host') N.broadcast({ type: 'step', pIdx, from: fromId, to: toId });
-        await B.animateCarHop(pIdx, fromId, toId, activePlayer.isCpu ? 150 : 210);
+        if (mode === 'host') N.broadcast({ type: 'step', pIdx, from: fromId, to: toId, durationMs });
+        await B.animateCarHop(pIdx, fromId, toId, durationMs);
       },
-      askBranchChoice: (p, options, title, sub) => openBranchModal(p, options, title, sub),
-      askPolicyChoice: (p, cards, title) => openPolicyModal(p, cards, title),
-      askPartnerChoice: (p, cards) => openPartnerModal(p, cards),
-      askHouseChoice: (p, cards, discount) => openHouseModal(p, cards, discount),
-      askPolicyChange: (p, canUpgrade, cards) => openPolicyChangeModal(p, canUpgrade, cards),
-      askStockShop: (p) => openStockShopModal(p),
-      showEvent: (p, ev) => openEventModal(ev)
+      askBranchChoice: (p, options, title, sub) => openSharedBranchModal(p, options, title, sub),
+      askPolicyChoice: (p, cards, title) => openSharedPolicyModal(p, cards, title),
+      askPartnerChoice: (p, cards) => openSharedPartnerModal(p, cards),
+      askHouseChoice: (p, cards, discount) => openSharedHouseModal(p, cards, discount),
+      askPolicyChange: (p, canUpgrade, cards) => openSharedPolicyChangeModal(p, canUpgrade, cards),
+      askStockShop: (p) => openSharedStockShopModal(p),
+      showEvent: (p, ev) => openSharedEventModal(p, ev)
     };
   }
 
-  // ==================== PRINTED GAME CARD MODALS ====================
+  // ==================== SHARED PRINTED GAME CARD MODALS ====================
   function showModal(html) {
     const ov = $('card-modal-overlay');
     const body = $('card-modal');
@@ -721,20 +952,74 @@ window.PBJMain = (() => {
   }
 
   function closeModal() {
+    if (currentModalCleanup) {
+      currentModalCleanup();
+      currentModalCleanup = null;
+    }
+    currentModalPromptId = null;
     $('card-modal-overlay').classList.add('hidden');
   }
 
-  function openBranchModal(player, options, title, subtitle) {
-    return new Promise((resolve) => {
+  function closeSharedModal(promptId) {
+    if (promptId === null || currentModalPromptId === promptId) {
+      closeModal();
+    }
+  }
+
+  function highlightModalPick(promptId, pickedKey) {
+    if (currentModalPromptId !== promptId || !pickedKey) return;
+    const body = $('card-modal');
+    if (!body) return;
+    const el = body.querySelector(`[data-pick-key="${pickedKey}"]`);
+    if (el) {
+      el.classList.add('picked-highlight');
+      if (!el.querySelector('.picked-badge')) {
+        const b = document.createElement('span');
+        b.className = 'picked-badge';
+        b.textContent = '✅ 決定！';
+        el.appendChild(b);
+      }
+    }
+  }
+
+  function renderSharedModal(payload) {
+    if (currentModalCleanup) {
+      currentModalCleanup();
+      currentModalCleanup = null;
+    }
+    currentModalPromptId = payload.promptId;
+    const interactive = canAct(payload.activePid, payload.allowAnyHuman);
+    const watchCls = interactive ? '' : 'watch-only';
+    const spectatorBar = !interactive
+      ? `<div class="spectator-banner">👀 ${escapeHtml(payload.actorName || '相手')} が${payload.kind === 'event' ? '確認中…' : '選択中…'}</div>`
+      : '';
+
+    const submit = (value, elToHighlight = null) => {
+      if (!interactive) return;
+      if (elToHighlight) elToHighlight.classList.add('picked-highlight');
+      // Prevent double submit
+      const body = $('card-modal');
+      body.querySelectorAll('.game-card-opt, .stock-btn, button').forEach((n) => {
+        n.style.pointerEvents = 'none';
+      });
+      if (mode === 'guest') {
+        N.sendToHost({ type: 'prompt_reply', promptId: payload.promptId, value });
+      } else if (activePrompt && activePrompt.id === payload.promptId) {
+        activePrompt.resolve(value);
+      }
+    };
+
+    if (payload.kind === 'branch') {
       const m = showModal(`
+        ${spectatorBar}
         <div class="modal-head">
           <span class="modal-badge">3ルート分岐選択</span>
-          <h3>${escapeHtml(title)}</h3>
-          <p>${escapeHtml(subtitle || '')}</p>
+          <h3>${escapeHtml(payload.title)}</h3>
+          <p>${escapeHtml(payload.subtitle || '')}</p>
         </div>
         <div class="choice-grid">
-          ${options.map((o, i) => `
-            <div class="game-card-opt" data-idx="${i}" style="border-color:${o.color}">
+          ${payload.options.map((o, i) => `
+            <div class="game-card-opt ${watchCls}" data-pick-key="opt_${i}" data-idx="${i}" style="border-color:${o.color}">
               <span class="card-ico">${o.icon}</span>
               <span class="card-pill" style="background:${o.color}">${o.badge}</span>
               <h4>${o.title}</h4>
@@ -744,29 +1029,27 @@ window.PBJMain = (() => {
           `).join('')}
         </div>
       `);
-      m.querySelectorAll('.game-card-opt').forEach((el) => {
-        el.onclick = () => {
-          A.click();
-          closeModal();
-          resolve(options[Number(el.dataset.idx)]);
-        };
-      });
-    });
-  }
+      if (interactive) {
+        m.querySelectorAll('.game-card-opt').forEach((el) => {
+          el.onclick = () => { A.click(); submit(Number(el.dataset.idx), el); };
+        });
+      }
+      return;
+    }
 
-  function openPolicyModal(player, cards, title) {
-    return new Promise((resolve) => {
+    if (payload.kind === 'policy') {
       const m = showModal(`
+        ${spectatorBar}
         <div class="modal-head">
           <span class="modal-badge">国家施策ドラフト</span>
-          <h3>${escapeHtml(title)}</h3>
+          <h3>${escapeHtml(payload.title)}</h3>
           <p>給料日の収入と他人のルーレット時のライセンス料が決まります！</p>
         </div>
         <div class="choice-grid">
-          ${cards.map((c, i) => {
+          ${payload.cards.map((c, i) => {
             const r1 = c.ranks[0];
             return `
-              <div class="game-card-opt" data-idx="${i}" style="border-color:${c.color}">
+              <div class="game-card-opt ${watchCls}" data-pick-key="opt_${i}" data-idx="${i}" style="border-color:${c.color}">
                 <span class="card-ico">${c.icon}</span>
                 <span class="card-pill" style="background:${c.color}">ラッキー#${c.luckyNum}</span>
                 <h4>${r1.title}</h4>
@@ -777,27 +1060,25 @@ window.PBJMain = (() => {
           }).join('')}
         </div>
       `);
-      m.querySelectorAll('.game-card-opt').forEach((el) => {
-        el.onclick = () => {
-          A.good();
-          closeModal();
-          resolve(cards[Number(el.dataset.idx)]);
-        };
-      });
-    });
-  }
+      if (interactive) {
+        m.querySelectorAll('.game-card-opt').forEach((el) => {
+          el.onclick = () => { A.good(); submit(Number(el.dataset.idx), el); };
+        });
+      }
+      return;
+    }
 
-  function openPartnerModal(player, cards) {
-    return new Promise((resolve) => {
+    if (payload.kind === 'partner') {
       const m = showModal(`
+        ${spectatorBar}
         <div class="modal-head">
           <span class="modal-badge partner">🤝 相棒との出会い</span>
           <h3>助手席に乗る相棒を選ぼう！</h3>
           <p>みんなから結成お祝い金（1人あたり ${D.formatMoney(D.PARTNER_GIFT_PER_PLAYER)} / 1人時は ${D.formatMoney(D.PARTNER_GIFT_SOLO)}）＆ ゴール時 ${D.formatMoney(D.PARTNER_GOAL_BONUS)}！</p>
         </div>
         <div class="choice-grid">
-          ${cards.map((c, i) => `
-            <div class="game-card-opt" data-idx="${i}" style="border-color:#e11d48">
+          ${payload.cards.map((c, i) => `
+            <div class="game-card-opt ${watchCls}" data-pick-key="opt_${i}" data-idx="${i}" style="border-color:#e11d48">
               <canvas class="card-ball" data-cid="${c.id}" width="96" height="96"></canvas>
               <span class="card-pill" style="background:#e11d48">${c.title}</span>
               <h4>${c.name}</h4>
@@ -807,30 +1088,30 @@ window.PBJMain = (() => {
         </div>
       `);
       m.querySelectorAll('.card-ball').forEach((cv) => PB.renderBallToCanvas(cv, cv.dataset.cid, 'happy', 0));
-      m.querySelectorAll('.game-card-opt').forEach((el) => {
-        el.onclick = () => {
-          A.partner();
-          closeModal();
-          resolve(cards[Number(el.dataset.idx)]);
-        };
-      });
-    });
-  }
+      if (interactive) {
+        m.querySelectorAll('.game-card-opt').forEach((el) => {
+          el.onclick = () => { A.partner(); submit(Number(el.dataset.idx), el); };
+        });
+      }
+      return;
+    }
 
-  function openHouseModal(player, cards, discount) {
-    return new Promise((resolve) => {
+    if (payload.kind === 'house') {
+      const discount = payload.discount || 0;
       const m = showModal(`
+        ${spectatorBar}
         <div class="modal-head">
-          <span class="modal-badge">🏡 マイホーム・拠点展示場</span>
-          <h3>拠点カードを購入しますか？</h3>
-          <p>現在の所持金：${D.formatMoney(player.cash)} ${discount > 0 ? `／ 相棒割引 -${D.formatMoney(discount)} 適用中！` : ''}<br />ゴール時の不動産相場ルーレットで高値売却が狙えます！</p>
+          <span class="modal-badge">🏡 マイホーム・拠点購入（全12物件・早い者勝ち）</span>
+          <h3>どの拠点を購入しますか？</h3>
+          <p>現在の所持金：${D.formatMoney(payload.cash)} ${discount > 0 ? `／ 相棒割引 -${D.formatMoney(discount)} 適用中！` : ''}<br />購入するとマップ上に旗とポーランドボールが建ちます！</p>
         </div>
         <div class="choice-grid">
-          ${cards.map((b, i) => {
+          ${payload.cards.map((b, i) => {
             const price = Math.max(10000, b.cost - discount);
             return `
-              <div class="game-card-opt" data-idx="${i}" style="border-color:#0ea5e9">
+              <div class="game-card-opt ${watchCls}" data-pick-key="opt_${i}" data-idx="${i}" style="border-color:#0ea5e9">
                 <span class="card-ico">${b.icon}</span>
+                <span class="card-pill" style="background:#0284c7">${b.area}</span>
                 <h4>${b.name}</h4>
                 <span class="card-price cost">購入 ${D.formatMoney(price)}</span>
                 <p>売却目安：${D.formatMoney(b.sellLow)} 〜 <strong>${D.formatMoney(b.sellHigh)}</strong><br />${b.desc}</p>
@@ -839,40 +1120,37 @@ window.PBJMain = (() => {
           }).join('')}
         </div>
         <div class="modal-footer">
-          <button id="btn-house-skip" class="btn light">今回は見送る</button>
+          ${interactive
+            ? `<button id="btn-house-skip" class="btn light" data-pick-key="skip">今回は見送る</button>`
+            : `<span class="btn light watch-only">⏳ ${escapeHtml(payload.actorName || '相手')} の判断待ち…</span>`}
         </div>
       `);
-      m.querySelectorAll('.game-card-opt').forEach((el) => {
-        el.onclick = () => {
-          A.coin();
-          closeModal();
-          resolve(cards[Number(el.dataset.idx)]);
-        };
-      });
-      m.querySelector('#btn-house-skip').onclick = () => {
-        A.cancel();
-        closeModal();
-        resolve(null);
-      };
-    });
-  }
+      if (interactive) {
+        m.querySelectorAll('.game-card-opt').forEach((el) => {
+          el.onclick = () => { A.coin(); submit(Number(el.dataset.idx), el); };
+        });
+        m.querySelector('#btn-house-skip').onclick = (e) => { A.cancel(); submit('skip', e.currentTarget); };
+      }
+      return;
+    }
 
-  function openPolicyChangeModal(player, canUpgrade, cards) {
-    return new Promise((resolve) => {
-      const cur = player.policyId ? D.getPolicyRankData(player.policyId, player.policyRank) : null;
+    if (payload.kind === 'policy_change') {
       const m = showModal(`
+        ${spectatorBar}
         <div class="modal-head">
           <span class="modal-badge">🔄 施策ランクアップ / 転換所</span>
           <h3>国家施策をどうしますか？</h3>
-          <p>現在：${cur ? `${cur.icon} ${cur.title} (R${player.policyRank})` : '未設定'}</p>
+          <p>現在：${payload.curTitle ? `${payload.curIcon} ${escapeHtml(payload.curTitle)} (R${payload.policyRank})` : '未設定'}</p>
         </div>
         <div class="modal-footer" style="margin-top:0;margin-bottom:14px;">
-          ${canUpgrade ? '<button id="btn-pc-upgrade" class="btn lg gold">⬆️ 今の施策をランクアップ！</button>' : ''}
-          <button id="btn-pc-keep" class="btn light">そのまま続ける</button>
+          ${payload.canUpgrade ? `<button id="btn-pc-upgrade" class="btn lg gold ${watchCls}" data-pick-key="upgrade">⬆️ 今の施策をランクアップ！</button>` : ''}
+          ${interactive
+            ? `<button id="btn-pc-keep" class="btn light" data-pick-key="skip">そのまま続ける</button>`
+            : `<span class="btn light watch-only">⏳ 選択待ち…</span>`}
         </div>
         <div class="choice-grid">
-          ${cards.map((c, i) => `
-            <div class="game-card-opt" data-idx="${i}" style="border-color:${c.color}">
+          ${payload.cards.map((c, i) => `
+            <div class="game-card-opt ${watchCls}" data-pick-key="opt_${i}" data-idx="${i}" style="border-color:${c.color}">
               <span class="card-ico">${c.icon}</span>
               <span class="card-pill" style="background:${c.color}">転換先 #${c.luckyNum}</span>
               <h4>${c.ranks[0].title}</h4>
@@ -881,26 +1159,28 @@ window.PBJMain = (() => {
           `).join('')}
         </div>
       `);
-      const upBtn = m.querySelector('#btn-pc-upgrade');
-      if (upBtn) upBtn.onclick = () => { A.good(); closeModal(); resolve({ mode: 'upgrade' }); };
-      m.querySelector('#btn-pc-keep').onclick = () => { A.cancel(); closeModal(); resolve({ mode: 'skip' }); };
-      m.querySelectorAll('.game-card-opt').forEach((el) => {
-        el.onclick = () => { A.click(); closeModal(); resolve({ mode: 'switch', policy: cards[Number(el.dataset.idx)] }); };
-      });
-    });
-  }
+      if (interactive) {
+        const upBtn = m.querySelector('#btn-pc-upgrade');
+        if (upBtn) upBtn.onclick = () => { A.good(); submit({ mode: 'upgrade' }, upBtn); };
+        m.querySelector('#btn-pc-keep').onclick = (e) => { A.cancel(); submit({ mode: 'skip' }, e.currentTarget); };
+        m.querySelectorAll('.game-card-opt').forEach((el) => {
+          el.onclick = () => { A.click(); submit({ mode: 'switch', idx: Number(el.dataset.idx) }, el); };
+        });
+      }
+      return;
+    }
 
-  function openStockShopModal(player) {
-    return new Promise((resolve) => {
+    if (payload.kind === 'stock_shop') {
       const m = showModal(`
+        ${spectatorBar}
         <div class="modal-head">
           <span class="modal-badge good">📈 証券取引所（1株 $50,000）</span>
           <h3>どの番号の株を買いますか？</h3>
-          <p>誰かがその数字を出すたびに <strong>+$20,000 配当！</strong> ゴール時は $60,000 で換金！<br />現在の所持金：${D.formatMoney(player.cash)}</p>
+          <p>誰かがその数字を出すたびに <strong>+$20,000 配当！</strong> ゴール時は $60,000 で換金！<br />現在の所持金：${D.formatMoney(payload.cash)}</p>
         </div>
         <div class="stock-grid">
           ${D.STOCKS.map((s) => `
-            <button class="stock-btn" data-num="${s.num}" ${player.cash < s.cost ? 'disabled' : ''}>
+            <button class="stock-btn ${watchCls}" data-pick-key="stk_${s.num}" data-num="${s.num}" ${(payload.cash < s.cost || !interactive) ? 'disabled' : ''}>
               <span class="stock-num" style="background:${s.color}">${s.num}</span>
               <strong>${s.icon} ${s.name}</strong>
               <small>配当 $20K</small>
@@ -908,25 +1188,22 @@ window.PBJMain = (() => {
           `).join('')}
         </div>
         <div class="modal-footer">
-          <button id="btn-stk-cancel" class="btn light">閉じる</button>
+          ${interactive
+            ? `<button id="btn-stk-cancel" class="btn light" data-pick-key="cancel">閉じる</button>`
+            : `<span class="btn light watch-only">⏳ ${escapeHtml(payload.actorName || '相手')} が株を選択中…</span>`}
         </div>
       `);
-      m.querySelectorAll('.stock-btn').forEach((btn) => {
-        btn.onclick = () => {
-          A.coin();
-          closeModal();
-          resolve(Number(btn.dataset.num));
-        };
-      });
-      m.querySelector('#btn-stk-cancel').onclick = () => { A.cancel(); closeModal(); resolve(null); };
-    });
-  }
+      if (interactive) {
+        m.querySelectorAll('.stock-btn').forEach((btn) => {
+          btn.onclick = () => { A.coin(); submit(Number(btn.dataset.num), btn); };
+        });
+        m.querySelector('#btn-stk-cancel').onclick = (e) => { A.cancel(); submit(null, e.currentTarget); };
+      }
+      return;
+    }
 
-  function openEventModal(ev) {
-    // Allow user to toggle CPU pause OFF if they ever want fast-forward; default is ON (always wait for button!)
-    if (ev.isCpu && !cpuPauseEnabled) return Promise.resolve();
-
-    return new Promise((resolve) => {
+    if (payload.kind === 'event') {
+      const ev = payload.ev;
       if (ev.tone === 'good' || ev.tone === 'treasure' || ev.tone === 'goal') A.good();
       else if (ev.tone === 'bad') A.bad();
       else if (ev.tone === 'partner') A.partner();
@@ -938,6 +1215,7 @@ window.PBJMain = (() => {
       const notes = (ev.turnNotes || []).filter(Boolean);
 
       const m = showModal(`
+        ${spectatorBar}
         <div class="modal-head">
           ${actorTag ? `<div style="font-size:12.5px;font-weight:900;color:#475569;margin-bottom:4px;">${actorTag}${spinTag}</div>` : ''}
           <span class="modal-badge ${ev.tone || ''}">${escapeHtml(ev.badge || 'イベント')}</span>
@@ -956,27 +1234,150 @@ window.PBJMain = (() => {
         </div>
         <div class="modal-footer">
           ${ev.focusBaseId ? `<button id="btn-ev-map" class="btn light">📍 マップで見る</button>` : ''}
-          <button id="btn-ev-ok" class="btn lg blue">つぎへ ▶</button>
+          ${interactive
+            ? `<button id="btn-ev-ok" class="btn lg blue">つぎへ ▶</button>`
+            : `<span class="btn light watch-only">⏳ ${escapeHtml(payload.actorName || '相手')} の確認待ち…</span>`}
         </div>
       `);
       PB.renderBallToCanvas(m.querySelector('#event-ball-canvas'), ev.countryId || 'poland', ev.mood || 'normal', 0);
 
-      const finish = () => {
-        window.removeEventListener('keydown', onKey);
-        A.click();
-        closeModal();
-        resolve();
-      };
-      const onKey = (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          finish();
-        }
-      };
-      window.addEventListener('keydown', onKey);
-      m.querySelector('#btn-ev-ok').onclick = finish;
       const mapBtn = m.querySelector('#btn-ev-map');
       if (mapBtn) mapBtn.onclick = () => { B.focusBase(ev.focusBaseId); updateCamButtons('manual'); };
+
+      if (interactive) {
+        const finish = () => { A.click(); submit('ok'); };
+        const onKey = (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            finish();
+          }
+        };
+        window.addEventListener('keydown', onKey);
+        currentModalCleanup = () => window.removeEventListener('keydown', onKey);
+        m.querySelector('#btn-ev-ok').onclick = finish;
+      }
+    }
+  }
+
+  function runHostPrompt(kind, bodyPayload, opts = {}) {
+    const promptId = nextPromptId++;
+    const activePid = opts.activePid ?? 0;
+    const allowAnyHuman = Boolean(opts.allowAnyHuman);
+    const fullPayload = { ...bodyPayload, kind, promptId, activePid, allowAnyHuman };
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = async (rawValue) => {
+        if (settled) return;
+        settled = true;
+        activePrompt = null;
+        const decoded = opts.decodeValue ? opts.decodeValue(rawValue) : rawValue;
+        const pickedKey = opts.pickKeyFn ? opts.pickKeyFn(rawValue) : null;
+        if (pickedKey) {
+          highlightModalPick(promptId, pickedKey);
+          if (mode === 'host') N.broadcast({ type: 'ui_modal_picked', promptId, pickedKey });
+          await delay(opts.holdMs ?? 480);
+        }
+        if (mode === 'host') N.broadcast({ type: 'ui_modal_close', promptId });
+        closeSharedModal(promptId);
+        resolve(decoded);
+      };
+
+      activePrompt = {
+        id: promptId,
+        activePid,
+        allowAnyHuman,
+        fallbackValue: opts.fallbackValue,
+        resolve: done
+      };
+      if (mode === 'host') N.broadcast({ type: 'ui_modal', payload: fullPayload });
+      renderSharedModal(fullPayload);
+    });
+  }
+
+  function openSharedBranchModal(player, options, title, subtitle) {
+    return runHostPrompt('branch', { options, title, subtitle, actorName: player.name }, {
+      activePid: getOwnerPid(player),
+      fallbackValue: 0,
+      decodeValue: (idx) => options[Number(idx)] || options[0],
+      pickKeyFn: (idx) => `opt_${Number(idx)}`
+    });
+  }
+
+  function openSharedPolicyModal(player, cards, title) {
+    return runHostPrompt('policy', { cards, title, actorName: player.name }, {
+      activePid: getOwnerPid(player),
+      fallbackValue: 0,
+      decodeValue: (idx) => cards[Number(idx)] || cards[0],
+      pickKeyFn: (idx) => `opt_${Number(idx)}`
+    });
+  }
+
+  function openSharedPartnerModal(player, cards) {
+    return runHostPrompt('partner', { cards, actorName: player.name }, {
+      activePid: getOwnerPid(player),
+      fallbackValue: 0,
+      decodeValue: (idx) => cards[Number(idx)] || cards[0],
+      pickKeyFn: (idx) => `opt_${Number(idx)}`
+    });
+  }
+
+  function openSharedHouseModal(player, cards, discount) {
+    return runHostPrompt('house', { cards, discount, cash: player.cash, actorName: player.name }, {
+      activePid: getOwnerPid(player),
+      fallbackValue: 'skip',
+      decodeValue: (val) => (val === 'skip' || val === null ? null : (cards[Number(val)] || null)),
+      pickKeyFn: (val) => (val === 'skip' || val === null ? 'skip' : `opt_${Number(val)}`)
+    });
+  }
+
+  function openSharedPolicyChangeModal(player, canUpgrade, cards) {
+    const cur = player.policyId ? D.getPolicyRankData(player.policyId, player.policyRank) : null;
+    return runHostPrompt('policy_change', {
+      curTitle: cur?.title || '',
+      curIcon: cur?.icon || '',
+      policyRank: player.policyRank,
+      canUpgrade,
+      cards,
+      actorName: player.name
+    }, {
+      activePid: getOwnerPid(player),
+      fallbackValue: { mode: 'skip' },
+      decodeValue: (val) => {
+        if (!val || val.mode === 'skip') return { mode: 'skip' };
+        if (val.mode === 'upgrade') return { mode: 'upgrade' };
+        if (val.mode === 'switch') return { mode: 'switch', policy: cards[Number(val.idx)] || cards[0] };
+        return { mode: 'skip' };
+      },
+      pickKeyFn: (val) => {
+        if (!val || val.mode === 'skip') return 'skip';
+        if (val.mode === 'upgrade') return 'upgrade';
+        if (val.mode === 'switch') return `opt_${Number(val.idx)}`;
+        return null;
+      }
+    });
+  }
+
+  function openSharedStockShopModal(player) {
+    return runHostPrompt('stock_shop', { cash: player.cash, actorName: player.name }, {
+      activePid: getOwnerPid(player),
+      fallbackValue: null,
+      decodeValue: (val) => (val ? Number(val) : null),
+      pickKeyFn: (val) => (val ? `stk_${Number(val)}` : 'cancel'),
+      holdMs: 360
+    });
+  }
+
+  function openSharedEventModal(player, ev) {
+    // Allow user to toggle CPU pause OFF if they ever want fast-forward; default is ON (always wait for button!)
+    if (ev.isCpu && !cpuPauseEnabled) return Promise.resolve();
+
+    return runHostPrompt('event', { ev, actorName: ev.playerName || player?.name || '' }, {
+      activePid: ev.isCpu ? -1 : getOwnerPid(player),
+      allowAnyHuman: Boolean(ev.isCpu),
+      fallbackValue: 'ok',
+      decodeValue: () => undefined,
+      holdMs: 0
     });
   }
 
