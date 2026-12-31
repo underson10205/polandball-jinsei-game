@@ -162,82 +162,138 @@ const req = [
   'start_research', 'start_industry', 'start_frontier',
   'mid_metro', 'mid_money', 'mid_expedition',
   'late_space', 'late_festival', 'late_jackpot',
-  'policy_chosen', 'policy_upgrade', 'partner', 'ally', 'ally_double',
+  'policy_chosen', 'policy_upgrade', 'policy_boom', 'policy_swap',
+  'partner', 'ally', 'ally_double',
   'house_buy', 'stock_buy', 'stock_div', 'stock_div_2x',
-  'treasure', 'payday_pass', 'roulette_gamble', 'reckoning', 'goal', 'license_fee'
+  'treasure', 'payday_pass', 'roulette_gamble', 'note_auto_repay',
+  'reckoning', 'goal', 'license_fee'
 ];
 for (const m of req) {
   assert(aggEvents[m] > 0, `Mechanic ${m} never fired!`);
 }
+assert(D.TILE_LIST.filter((t) => t.type === 'policy_boom').length >= 5, 'Expected >= 5 policy_boom tiles');
+assert(D.TILE_LIST.filter((t) => t.type === 'policy_swap').length >= 5, 'Expected >= 5 policy_swap tiles');
 console.log('ALL 6-panel deluxe mechanics verified: PASS');
 
-console.log('\n=== 3. Deterministic Day of Reckoning & Pioneer Frontier Tests ===');
+console.log('\n=== 3. Deterministic Policy Boom/Swap, Auto-Repay ($25K), Penalty & Pioneer Work Tests ===');
 assert.equal(D.NOTE_VALUE, 20000);
-assert.equal(D.NOTE_REPAY, 20000);
+assert.equal(D.NOTE_REPAY, 25000);
 assert.equal(D.NOTE_REPAY_RECKONING, 25000);
+assert.equal(D.PIONEER_WORK_RATE, 10000);
 
-// 3a. Early voluntary repayNote before reckoning costs $20,000
+// 3a. Borrow $20,000 note on cash deficit, then auto-repay at $25,000 on next income
 {
-  const st = E.createInitialState([{ name: 'Tester', countryId: 'poland', colorIdx: 0, isCpu: false }], 42);
+  const st = E.createInitialState([{ name: 'Borrower', countryId: 'poland', colorIdx: 0, isCpu: false }], 42);
   const p = st.players[0];
-  p.cash = 50000;
-  p.notes = 2;
-  assert.equal(E.repayNote(st, 0), true);
-  assert.equal(p.cash, 30000, 'Early repayNote must deduct $20,000');
+  p.cash = 5000;
+  const r1 = E.adjustCash(st, p, -15000, '出費');
+  assert.equal(r1.issuedNotes, 1);
   assert.equal(p.notes, 1);
-  assert.equal(p.stats.notesRepaid, 1);
-}
+  assert.equal(p.cash, 10000); // 5000 - 15000 + 20000
 
-// 3b. Landing on stop_reckoning with notes = 0 routes to mil_0
-{
-  const st = E.createInitialState([{ name: 'Clean', countryId: 'japan', colorIdx: 1, isCpu: false }], 1);
-  const p = st.players[0];
-  p.tileId = 'fin_26';
-  p.cash = 50000;
-  p.notes = 0;
-  await E.runTurn(st, {}, () => 0.5);
-  assert.equal(p.tileId, 'stop_reckoning');
-  assert.equal(p.passedReckoning, true);
-  assert.equal(p.pendingNext, 'mil_0');
-  assert.equal(p.cash, 50000);
-}
-
-// 3c. Landing on stop_reckoning with notes = 2, cash = 60000 pays $50,000 ($25K * 2) -> mil_0
-{
-  const st = E.createInitialState([{ name: 'Payer', countryId: 'usa', colorIdx: 2, isCpu: false }], 1);
-  const p = st.players[0];
-  p.tileId = 'fin_26';
-  p.cash = 60000;
-  p.notes = 2;
-  await E.runTurn(st, {}, () => 0.5);
-  assert.equal(p.tileId, 'stop_reckoning');
-  assert.equal(p.cash, 10000, 'Reckoning must deduct $25,000 x 2 = $50,000');
+  const r2 = E.adjustCash(st, p, 20000, '収入');
+  assert.equal(r2.autoRepaidNotes, 1, 'Income pushing cash >= $25,000 must auto-repay 1 note');
   assert.equal(p.notes, 0);
-  assert.equal(p.pendingNext, 'mil_0');
-  assert.equal(st.eventsFired.reckoning_paid, 1);
+  assert.equal(p.cash, 5000); // 10000 + 20000 - 25000
+  assert.equal(st.eventsFired.note_auto_repay, 1);
 }
 
-// 3d. Landing on stop_reckoning with notes = 3, cash = 20000 (needs $75,000) -> wipe & route to pio_0 -> goal_pioneer
+// 3b. Checkpoint unpaid note penalty (stop_house_1 adds +1 note when notes > 0)
+{
+  const st = E.createInitialState([{ name: 'Late', countryId: 'japan', colorIdx: 1, isCpu: false }], 1);
+  const p = st.players[0];
+  p.tileId = 's1_17'; // right before stop_house_1 (s1_18)
+  p.cash = 0;
+  p.notes = 1;
+  // No askHouseChoice hook -> skips buying, isolating the checkpoint penalty (+1 note)
+  await E.runTurn(st, {}, () => 0.5);
+  assert.equal(p.tileId, 'stop_house_1');
+  assert.equal(p.notes, 2, 'Stopping on checkpoint with unpaid note must add +1 penalty note');
+  assert.equal(st.eventsFired.checkpoint_note_penalty, 1);
+}
+
+// 3c. stop_reckoning keeps notes -> routes to pio_0 -> goal_pioneer requires work until notes === 0!
 {
   const st = E.createInitialState([{ name: 'Pioneer', countryId: 'france', colorIdx: 3, isCpu: false }], 1);
   const p = st.players[0];
   p.tileId = 'fin_26';
-  p.cash = 20000;
+  p.cash = 5000;
   p.notes = 3;
   await E.runTurn(st, {}, () => 0.5);
   assert.equal(p.tileId, 'stop_reckoning');
-  assert.equal(p.cash, 0, 'Unpayable reckoning must forfeit cash');
-  assert.equal(p.notes, 0, 'Unpayable reckoning must wipe debt cleanly');
+  assert.equal(p.cash, 5000, 'Reckoning must NOT wipe cash');
+  assert.equal(p.notes, 3, 'Reckoning must preserve unpaid notes for Pioneer work');
   assert.equal(p.pendingNext, 'pio_0');
   assert.equal(st.eventsFired.pioneer_exile, 1);
 
-  // Roll 9 (rng=0.89) from stop_reckoning -> steps through pio_0..pio_2 and stops cleanly at goal_pioneer
-  await E.runTurn(st, {}, () => 0.89);
+  // Move straight to goal_pioneer with 3 notes remaining and $5,000 cash (needs $75,000 total -> $70,000 more)
+  p.tileId = 'pio_2';
+  await E.runTurn(st, {}, () => 0.5);
   assert.equal(p.tileId, 'goal_pioneer');
+  assert.equal(p.finished, false, 'Cannot finish at goal_pioneer while notes remain!');
+  assert.equal(p.inPioneerWork, true);
+
+  // Work turn 1: roll 5 (rng=0.45) -> wage $50,000 (skip pioneer_event), total $55,000 -> auto-repays 2 notes ($50K), leaves $5,000 & 1 note
+  // Use a deterministic cash setup just before work turns so test is exact regardless of random pio_2? Wait: pio_2 already ran!
+  p.cash = 5000;
+  p.notes = 3;
+  await E.runTurn(st, {}, () => 0.45); // roll 5 -> +$50,000 -> auto-repay 2 notes (-$50,000) -> 1 note left
+  assert.equal(p.tileId, 'goal_pioneer');
+  assert.equal(p.finished, false, 'Still 1 note remaining -> cannot finish yet!');
+  assert.equal(p.notes, 1);
+  assert.equal(p.cash, 5000);
+
+  // Work turn 2: roll 3 (rng=0.25) -> wage $30,000 -> total $35,000 -> auto-repays final note (-$25,000) -> finishes!
+  await E.runTurn(st, {}, () => 0.25);
   assert.equal(p.finished, true);
+  assert.equal(p.inPioneerWork, false);
   assert.equal(p.goalType, 'pioneer');
-  assert.equal(p.cash, D.PIONEER_FINISH_BONUS);
+  assert.equal(p.notes, 0);
+  assert.equal(p.cash, 10000 + D.PIONEER_FINISH_BONUS);
   const settlement = await E.computeSettlement(st, {}, () => 0.5);
   assert(settlement.awards.some((a) => a.title.includes('開拓地サバイバー')), 'Pioneer Survivor award missing');
 }
-console.log('Day of Reckoning ($20K early / $25K mandatory / 開拓地 exile & goal): PASS');
+
+// 3d. policy_boom switches player's policyId to a different policy while keeping rank
+{
+  const boomTile = D.TILE_LIST.find((t) => t.type === 'policy_boom');
+  const prevTile = D.TILE_LIST.find((t) => t.next.includes(boomTile.id));
+  const initialPolId = D.POLICIES[0].id;
+  const st = E.createInitialState([{ name: 'Boom', countryId: 'poland', colorIdx: 0, isCpu: false }], 7);
+  const p = st.players[0];
+  p.tileId = prevTile.id;
+  p.policyId = initialPolId;
+  p.policyRank = 2;
+  // Roll 1 (rng = 0.01) -> steps right onto boomTile
+  await E.runTurn(st, {}, () => 0.01);
+  assert.equal(p.tileId, boomTile.id);
+  assert.notEqual(p.policyId, initialPolId, 'policy_boom must switch to a different policy');
+  assert.equal(p.policyRank, 2, 'policy_boom must preserve policyRank');
+  assert.equal(st.eventsFired.policy_boom, 1);
+}
+
+// 3e. policy_swap swaps policyId and policyRank between player and chosen target
+{
+  const swapTile = D.TILE_LIST.find((t) => t.type === 'policy_swap');
+  const prevTile = D.TILE_LIST.find((t) => t.next.includes(swapTile.id));
+  const polA = D.POLICIES[1].id;
+  const polB = D.POLICIES[2].id;
+  const st = E.createInitialState([
+    { name: 'A', countryId: 'poland', colorIdx: 0, isCpu: false },
+    { name: 'B', countryId: 'japan', colorIdx: 1, isCpu: false }
+  ], 7);
+  st.players[0].tileId = prevTile.id;
+  st.players[0].policyId = polA;
+  st.players[0].policyRank = 1;
+  st.players[1].policyId = polB;
+  st.players[1].policyRank = 3;
+  // Roll 1 (rng = 0.01) -> steps right onto swapTile
+  await E.runTurn(st, { askPolicySwap: async () => 1 }, () => 0.01);
+  assert.equal(st.players[0].tileId, swapTile.id);
+  assert.equal(st.players[0].policyId, polB);
+  assert.equal(st.players[0].policyRank, 3);
+  assert.equal(st.players[1].policyId, polA);
+  assert.equal(st.players[1].policyRank, 1);
+  assert.equal(st.eventsFired.policy_swap, 1);
+}
+console.log('Policy Boom/Swap, Auto-Repay ($25K), Checkpoint Penalty & Pioneer Work: PASS');

@@ -51,6 +51,7 @@ window.PBJEngine = (() => {
       finishOrder: 0,
       goalType: null, // 'millionaire' | 'pioneer'
       passedReckoning: false,
+      inPioneerWork: false,
       startCourse: null,
       midCourse: null,
       lateCourse: null,
@@ -100,6 +101,44 @@ window.PBJEngine = (() => {
     return data.BASES.filter((b) => state.baseOwners[b.id] === undefined);
   }
 
+  function autoRepayNotes(state, player, hooks = {}, turnNotes = null) {
+    const data = D();
+    let count = 0;
+    while (player.notes > 0 && player.cash >= data.NOTE_REPAY) {
+      player.cash -= data.NOTE_REPAY;
+      player.notes -= 1;
+      player.stats.notesRepaid += 1;
+      count += 1;
+    }
+    if (count > 0) {
+      const total = count * data.NOTE_REPAY;
+      markFired(state, 'note_auto_repay');
+      markFired(state, 'note_repay');
+      hooks.onPopup?.(player.idx, `自動返済 -${data.formatMoney(total)}`, '#b45309', 'hurt');
+      const msg = `💳 自動返済！手形${count}枚を精算（-${data.formatMoney(total)} / 残り${player.notes}枚）`;
+      addLog(state, `${player.name}：${msg}`, 'warn', hooks);
+      if (Array.isArray(turnNotes)) turnNotes.push(msg);
+    }
+    return count;
+  }
+
+  function applyCheckpointNoteCheck(state, player, tile, hooks = {}, turnNotes = null) {
+    if (!tile || !tile.type || !tile.type.startsWith('stop_')) return 0;
+    if (tile.type === 'stop_policy' || tile.type === 'stop_reckoning') return 0;
+    autoRepayNotes(state, player, hooks, turnNotes);
+    if (player.notes > 0) {
+      player.notes += 1;
+      player.stats.notesTaken += 1;
+      markFired(state, 'checkpoint_note_penalty');
+      hooks.onPopup?.(player.idx, '延滞手形+1枚!', '#be123c', 'hurt');
+      const msg = `⚠️ チェックポイント未返済ペナルティ：手形が+1枚増えた！（計${player.notes}枚）`;
+      addLog(state, `${player.name}：${msg}`, 'bad', hooks);
+      if (Array.isArray(turnNotes)) turnNotes.push(msg);
+      return 1;
+    }
+    return 0;
+  }
+
   function adjustCash(state, player, delta, reason, hooks = {}, opts = {}) {
     const data = D();
     let finalDelta = Math.round(delta);
@@ -126,7 +165,13 @@ window.PBJEngine = (() => {
     if (issuedNotes > 0) {
       addLog(state, `📝 ${player.name} は資金不足のため約束手形を ${issuedNotes}枚 発行（+${data.formatMoney(issuedNotes * data.NOTE_VALUE)}）`, 'warn', hooks);
     }
-    return { finalDelta, issuedNotes };
+
+    let autoRepaidNotes = 0;
+    if (issuedNotes === 0 && !opts.skipAutoRepay && player.notes > 0 && player.cash >= data.NOTE_REPAY) {
+      autoRepaidNotes = autoRepayNotes(state, player, hooks, opts.turnNotes || null);
+    }
+
+    return { finalDelta, issuedNotes, autoRepaidNotes };
   }
 
   function getCurrentSalary(player) {
@@ -155,11 +200,11 @@ window.PBJEngine = (() => {
   function repayNote(state, playerIdx, hooks = {}) {
     const data = D();
     const p = state.players[playerIdx];
-    const repayRate = p?.passedReckoning ? data.NOTE_REPAY_RECKONING : data.NOTE_REPAY;
+    const repayRate = data.NOTE_REPAY;
     if (!p || p.notes <= 0 || p.cash < repayRate) return false;
     p.notes -= 1;
     p.stats.notesRepaid += 1;
-    adjustCash(state, p, -repayRate, '手形返済', hooks);
+    adjustCash(state, p, -repayRate, '手形返済', hooks, { skipAutoRepay: true });
     markFired(state, 'note_repay');
     addLog(state, `💳 ${p.name} が約束手形を1枚返済（-${data.formatMoney(repayRate)} / 残り${p.notes}枚）`, 'good', hooks);
     hooks.onStateChange?.(state);
@@ -298,13 +343,72 @@ window.PBJEngine = (() => {
       return;
     }
 
-    // Pre-turn CPU actions
-    if (p.isCpu) {
-      if (p.notes > 0 && p.cash >= 65000) {
-        const rate = p.passedReckoning ? data.NOTE_REPAY_RECKONING : data.NOTE_REPAY;
-        if (repayNote(state, p.idx, hooks)) turnNotes.push(`💳 約束手形を1枚返済 (-${data.formatMoney(rate)})`);
+    // Pioneer Frontier Part-Time Work loop: stay until all promissory notes are repaid!
+    if (p.tileId === 'goal_pioneer' && !p.finished) {
+      p.inPioneerWork = true;
+      const targetNum = 1 + Math.floor(rng() * 10);
+      const spinParams = {
+        targetNum,
+        extraSpins: 3 + Math.floor(rng() * 2),
+        stopOffset: 0.25 + rng() * 0.5,
+        duration: p.isCpu ? 1100 : 2100,
+        label: `${p.name} の開拓地アルバイト！`,
+        allowHumanSpin: true
+      };
+      if (hooks.onSpin) await hooks.onSpin(p, spinParams);
+      const steps = spinParams.targetNum;
+      addLog(state, `🪓 ${p.name} の開拓地バイト出目：${steps}！`, 'info', hooks);
+      resolveSpinBonuses(state, p.idx, steps, hooks, turnNotes);
+
+      const wage = steps * data.PIONEER_WORK_RATE;
+      let jobDesc = '開拓地で薪割り＆水くみバイト！';
+      if (steps >= 8) jobDesc = '大当たりの金脈掘り当て大奮闘！';
+      else if (steps >= 4) jobDesc = '開拓農園＆大工仕事に精を出した！';
+
+      const res = adjustCash(state, p, wage, '開拓地アルバイト', hooks, { turnNotes });
+      markFired(state, 'pioneer_work');
+      addLog(state, `🪓 ${p.name}：${jobDesc} 日当 +${data.formatMoney(wage)}（残手形 ${p.notes}枚）`, 'good', hooks);
+
+      if (p.notes <= 0) {
+        p.finished = true;
+        p.inPioneerWork = false;
+        p.goalType = 'pioneer';
+        p.finishOrder = state.finishCount + 1;
+        state.finishCount += 1;
+        const bonus = data.PIONEER_FINISH_BONUS;
+        adjustCash(state, p, bonus, '開拓地完済ゴール', hooks, { turnNotes });
+        hooks.onConfetti?.(p.idx, 30);
+        markFired(state, 'goal_pioneer');
+        addLog(state, `🏕️ ${p.name} が手形をすべて完済して開拓地ゴール！再出発ボーナス +${data.formatMoney(bonus)}！`, 'good', hooks);
+        await presentResult(hooks, p, {
+          badge: '🏕️ 完済！開拓地フィニッシュ！',
+          title: 'バイトで借金ゼロ達成！',
+          text: `${jobDesc}\n日当 ${data.formatMoney(wage)} で手形を完済！\n再出発ボーナス ${data.formatMoney(bonus)} を獲得してゴール！`,
+          delta: wage + bonus,
+          countryId: p.countryId,
+          mood: 'happy',
+          tone: 'goal'
+        }, turnNotes, steps);
+      } else {
+        await presentResult(hooks, p, {
+          badge: `🪓 開拓地バイト（残手形 ${p.notes}枚）`,
+          title: jobDesc,
+          text: `日当 ${data.formatMoney(wage)} を獲得！${res.autoRepaidNotes > 0 ? `\n手形を${res.autoRepaidNotes}枚自動返済しました！` : ''}\n残り手形 ${p.notes}枚 を完済するまでゴールできません！`,
+          delta: wage,
+          countryId: p.countryId,
+          mood: 'happy',
+          tone: 'good'
+        }, turnNotes, steps);
       }
-      if (p.stocks.length < 5 && p.cash >= 130000 && rng() < 0.45) {
+
+      hooks.onStateChange?.(state);
+      advanceTurn(state);
+      return;
+    }
+
+    // Pre-turn CPU actions (notes auto-repay automatically when cash >= $25K!)
+    if (p.isCpu) {
+      if (p.notes === 0 && p.stocks.length < 5 && p.cash >= 130000 && rng() < 0.45) {
         const sNum = 1 + Math.floor(rng() * 9);
         if (buyStock(state, p.idx, sNum, hooks)) turnNotes.push(`📈 #${sNum} 株券を購入 (-$50,000)`);
       }
@@ -322,7 +426,7 @@ window.PBJEngine = (() => {
       p.pendingNext = chosen.nextTileId;
       markFired(state, `start_${chosen.id}`);
       if (chosen.id === 'research') {
-        adjustCash(state, p, -data.RESEARCH_TUITION, '先端研究費', hooks);
+        adjustCash(state, p, -data.RESEARCH_TUITION, '先端研究費', hooks, { turnNotes });
         turnNotes.push(`🎓 先端研究コースを選択（研究費 -${data.formatMoney(data.RESEARCH_TUITION)}）`);
       } else {
         turnNotes.push(`${chosen.icon} ${chosen.title} を選択！`);
@@ -371,7 +475,7 @@ window.PBJEngine = (() => {
         const exact = remaining === 0;
         const amt = exact ? Math.round(baseSal * 1.5) : baseSal;
         p.stats.paydays += 1;
-        adjustCash(state, p, amt, exact ? '給料日ジャスト!' : '給料日', hooks);
+        adjustCash(state, p, amt, exact ? '給料日ジャスト!' : '給料日', hooks, { turnNotes });
         markFired(state, exact ? 'payday_exact' : 'payday_pass');
         const msg = exact
           ? `💰 給料日ぴったり停止！ジャスト1.5倍 +${data.formatMoney(amt)}`
@@ -388,6 +492,7 @@ window.PBJEngine = (() => {
     }
 
     const finalTile = data.TILES[p.tileId];
+    applyCheckpointNoteCheck(state, p, finalTile, hooks, turnNotes);
     await resolveTile(state, p, finalTile, hooks, rng, turnNotes, steps);
     hooks.onStateChange?.(state);
     advanceTurn(state);
@@ -754,60 +859,114 @@ window.PBJEngine = (() => {
         break;
       }
 
+      case 'policy_boom': {
+        const oldPol = p.policyId ? data.getPolicyRankData(p.policyId, p.policyRank || 1) : null;
+        const pool = data.POLICIES.filter((x) => x.id !== p.policyId);
+        const chosen = pick(pool, rng);
+        const rank = Math.max(1, p.policyRank || 1);
+        p.policyId = chosen.id;
+        p.policyRank = rank;
+        const newPol = data.getPolicyRankData(chosen.id, rank);
+        const flavor = pick(data.POLICY_BOOM_FLAVORS, rng);
+        markFired(state, 'policy_boom');
+        const oldSal = oldPol ? oldPol.salary : 20000;
+        const rose = newPol.salary > oldSal;
+        hooks.onPopup?.(p.idx, rose ? '給料UP転職!' : '路線変更!', rose ? '#16a34a' : '#9333ea', rose ? 'happy' : 'normal');
+        if (rose) hooks.onConfetti?.(p.idx, 16);
+        addLog(state, `💡 ${p.name}：「${flavor.title}」施策が ${oldPol ? oldPol.title : '未設定'} → ${newPol.icon} ${newPol.title}(R${rank}) に変更！（給料 ${data.formatMoney(oldSal)} → ${data.formatMoney(newPol.salary)}）`, rose ? 'good' : 'info', hooks);
+        await presentResult(hooks, p, {
+          badge: '💡 路線変更・施策ブーム！',
+          title: flavor.title,
+          text: `${flavor.reason}\n\n${oldPol ? `${oldPol.icon} ${oldPol.title}（${data.formatMoney(oldSal)}）` : '未決定'}\n⬇️\n${newPol.icon} ${newPol.title}（ランク${rank}・給料 ${data.formatMoney(newPol.salary)}）`,
+          delta: 0,
+          countryId: p.countryId,
+          mood: rose ? 'happy' : 'normal',
+          tone: rose ? 'good' : 'info'
+        }, turnNotes, spinNum);
+        break;
+      }
+
+      case 'policy_swap': {
+        const others = state.players.filter((o) => o.idx !== p.idx && o.policyId);
+        if (!p.policyId || others.length === 0) {
+          const bonus = 15000;
+          const res = adjustCash(state, p, bonus, '施策交渉ボーナス', hooks, { turnNotes });
+          markFired(state, 'policy_swap');
+          addLog(state, `🔀 ${p.name}：交換相手がいなかったため交渉ボーナス +${data.formatMoney(res.finalDelta)}`, 'good', hooks);
+          await presentResult(hooks, p, {
+            badge: '🔀 施策交換！',
+            title: '交換相手がいませんでした！',
+            text: `代わりに国際交渉ボーナス ${data.formatMoney(bonus)} を獲得！`,
+            delta: res.finalDelta,
+            countryId: p.countryId,
+            mood: 'happy',
+            tone: 'good'
+          }, turnNotes, spinNum);
+          break;
+        }
+        let target;
+        if (p.isCpu) {
+          target = others.slice().sort((a, b) => getCurrentSalary(b) - getCurrentSalary(a))[0];
+        } else if (hooks.askPolicySwap) {
+          const picked = await hooks.askPolicySwap(p, others);
+          if (typeof picked === 'number') target = state.players[picked];
+          else if (picked && typeof picked.idx === 'number') target = state.players[picked.idx];
+        }
+        if (!target || target.idx === p.idx || !target.policyId) target = others[0];
+
+        const myOld = data.getPolicyRankData(p.policyId, p.policyRank || 1);
+        const oppOld = data.getPolicyRankData(target.policyId, target.policyRank || 1);
+        const tmpId = p.policyId, tmpRank = p.policyRank || 1;
+        p.policyId = target.policyId; p.policyRank = target.policyRank || 1;
+        target.policyId = tmpId; target.policyRank = tmpRank;
+        markFired(state, 'policy_swap');
+        hooks.onPopup?.(p.idx, '施策交換!', '#db2777', 'happy');
+        hooks.onPopup?.(target.idx, '施策交換!', '#db2777', 'hurt');
+        addLog(state, `🔀 ${p.name} と ${target.name} が国家施策を交換！(${myOld.title} ⇄ ${oppOld.title})`, 'warn', hooks);
+        await presentResult(hooks, p, {
+          badge: '🔀 国家施策トレード成立！',
+          title: `${target.name} と施策を交換！`,
+          text: `【${p.name}】${myOld.icon} ${myOld.title} (${data.formatMoney(myOld.salary)})\n⇄\n【${target.name}】${oppOld.icon} ${oppOld.title} (${data.formatMoney(oppOld.salary)})`,
+          delta: 0,
+          countryId: target.countryId,
+          mood: 'happy',
+          tone: 'partner'
+        }, turnNotes, spinNum);
+        break;
+      }
+
       case 'stop_reckoning': {
         p.passedReckoning = true;
         markFired(state, 'reckoning');
+        autoRepayNotes(state, p, hooks, turnNotes);
         if (p.notes <= 0) {
           p.pendingNext = 'mil_0';
           markFired(state, 'reckoning_clean');
-          addLog(state, `⚖️ ${p.name} は無借金で決算日をクリア！億万長者の丘へ進みます！`, 'good', hooks);
+          addLog(state, `⚖️ ${p.name} は手形ゼロで決算日をクリア！億万長者の丘へ進みます！`, 'good', hooks);
           await presentResult(hooks, p, {
             badge: '⚖️ 決算日 クリア！',
-            title: '無借金でお見事通過！',
-            text: '約束手形が0枚のため返済なし！\nこのまま黄金の「億万長者の丘」へ進みます！',
+            title: '借金ゼロでお見事通過！',
+            text: '約束手形をすべて精算済み！\nこのまま黄金の「億万長者の丘」へ進みます！',
             delta: 0,
             countryId: p.countryId,
             mood: 'happy',
             tone: 'good'
           }, turnNotes, spinNum);
         } else {
-          const paidNotes = p.notes;
-          const due = paidNotes * data.NOTE_REPAY_RECKONING;
-          if (p.cash >= due) {
-            p.cash -= due;
-            p.notes = 0;
-            p.stats.notesRepaid += paidNotes;
-            p.pendingNext = 'mil_0';
-            hooks.onPopup?.(p.idx, `-${data.formatMoney(due)}`, '#dc2626', 'hurt');
-            markFired(state, 'reckoning_paid');
-            addLog(state, `⚖️ ${p.name} は決算日で手形${paidNotes}枚を精算（1枚${data.formatMoney(data.NOTE_REPAY_RECKONING)} × ${paidNotes} = -${data.formatMoney(due)}）！億万長者の丘へ！`, 'warn', hooks);
-            await presentResult(hooks, p, {
-              badge: `⚖️ 決算日：手形精算（${paidNotes}枚）`,
-              title: '利息込みで全額返済！',
-              text: `決算日の手形返済額は1枚 ${data.formatMoney(data.NOTE_REPAY_RECKONING)} です。\n${paidNotes}枚分の ${data.formatMoney(due)} を返済して「億万長者の丘」へ進みます！`,
-              delta: -due,
-              countryId: p.countryId,
-              mood: 'hurt',
-              tone: 'bad'
-            }, turnNotes, spinNum);
-          } else {
-            const seizedCash = p.cash;
-            p.cash = 0;
-            p.notes = 0;
-            p.pendingNext = 'pio_0';
-            hooks.onPopup?.(p.idx, '開拓地へ…!', '#b45309', 'hurt');
-            markFired(state, 'pioneer_exile');
-            addLog(state, `⚖️ ${p.name} は決算日で手形${paidNotes}枚（必要額 ${data.formatMoney(due)}）を返済できず…所持金 ${data.formatMoney(seizedCash)} を精算して「🏕️ 開拓地」へ送られます！`, 'bad', hooks);
-            await presentResult(hooks, p, {
-              badge: `⚖️ 決算日：返済不能（${paidNotes}枚）`,
-              title: '🏕️ 開拓地ルートへ…！',
-              text: `手形${paidNotes}枚の精算には ${data.formatMoney(due)}（1枚${data.formatMoney(data.NOTE_REPAY_RECKONING)}）が必要ですが資金不足！\n所持金 ${data.formatMoney(seizedCash)} と引き換えに借金を帳消しにして「開拓地」へ送られます！`,
-              delta: -seizedCash,
-              countryId: p.countryId,
-              mood: 'hurt',
-              tone: 'bad'
-            }, turnNotes, spinNum);
-          }
+          p.pendingNext = 'pio_0';
+          hooks.onPopup?.(p.idx, '開拓地バイトへ…!', '#b45309', 'hurt');
+          markFired(state, 'pioneer_exile');
+          const need = p.notes * data.NOTE_REPAY;
+          addLog(state, `⚖️ ${p.name} は手形${p.notes}枚（完済に ${data.formatMoney(need)} 必要）が未返済のため「🏕️ 開拓地」へ！完済するまでバイトが続きます！`, 'bad', hooks);
+          await presentResult(hooks, p, {
+            badge: `⚖️ 決算日：手形未返済（${p.notes}枚）`,
+            title: '🏕️ 開拓地で返済バイトへ！',
+            text: `手形${p.notes}枚（完済額 ${data.formatMoney(need)} / 1枚${data.formatMoney(data.NOTE_REPAY)}）がまだ残っています！\n「開拓地」へ進み、手形をすべて返済するまでアルバイトで働くことになります！`,
+            delta: 0,
+            countryId: p.countryId,
+            mood: 'hurt',
+            tone: 'bad'
+          }, turnNotes, spinNum);
         }
         hooks.onStateChange?.(state);
         break;
@@ -815,14 +974,14 @@ window.PBJEngine = (() => {
 
       case 'pioneer_event': {
         const ev = pick(data.PIONEER_EVENTS, rng);
-        const res = adjustCash(state, p, ev.delta, ev.title, hooks);
+        const res = adjustCash(state, p, ev.delta, ev.title, hooks, { turnNotes });
         p.stats.goodEvents += 1;
         markFired(state, 'pioneer_event');
-        addLog(state, `🪓 ${p.name}（開拓地）：「${ev.title}」(+${data.formatMoney(res.finalDelta)})`, 'good', hooks);
+        addLog(state, `🪓 ${p.name}（開拓地）：「${ev.title}」(+${data.formatMoney(res.finalDelta)} / 残手形 ${p.notes}枚)`, 'good', hooks);
         await presentResult(hooks, p, {
           badge: '🏕️ 開拓地 再起イベント',
           title: ev.title,
-          text: ev.text,
+          text: `${ev.text}${p.notes > 0 ? `\n（残り手形 ${p.notes}枚：${data.formatMoney(data.NOTE_REPAY)}貯まるごとに自動返済！）` : ''}`,
           delta: res.finalDelta,
           countryId: p.countryId,
           mood: 'happy',
@@ -839,7 +998,7 @@ window.PBJEngine = (() => {
           state.finishCount += 1;
           state.millionaireCount = (state.millionaireCount || 0) + 1;
           const bonus = data.FINISH_BONUSES[state.millionaireCount - 1] ?? 30000;
-          adjustCash(state, p, bonus, `${state.millionaireCount}着ゴール`, hooks);
+          adjustCash(state, p, bonus, `${state.millionaireCount}着ゴール`, hooks, { turnNotes });
           hooks.onConfetti?.(p.idx, 50);
           markFired(state, 'goal');
           addLog(state, `👑 ${p.name} が第${state.millionaireCount}着で億万長者の丘にゴール！先着ボーナス +${data.formatMoney(bonus)}！`, 'good', hooks);
@@ -857,24 +1016,42 @@ window.PBJEngine = (() => {
       }
 
       case 'goal_pioneer': {
-        if (!p.finished) {
-          p.finished = true;
-          p.goalType = 'pioneer';
-          p.finishOrder = state.finishCount + 1;
-          state.finishCount += 1;
-          const bonus = data.PIONEER_FINISH_BONUS;
-          adjustCash(state, p, bonus, '開拓地ゴール', hooks);
-          hooks.onConfetti?.(p.idx, 20);
-          markFired(state, 'goal_pioneer');
-          addLog(state, `🏕️ ${p.name} が開拓地で無事フィニッシュ！再出発ボーナス +${data.formatMoney(bonus)}！`, 'good', hooks);
+        autoRepayNotes(state, p, hooks, turnNotes);
+        if (p.notes <= 0) {
+          if (!p.finished) {
+            p.finished = true;
+            p.inPioneerWork = false;
+            p.goalType = 'pioneer';
+            p.finishOrder = state.finishCount + 1;
+            state.finishCount += 1;
+            const bonus = data.PIONEER_FINISH_BONUS;
+            adjustCash(state, p, bonus, '開拓地ゴール', hooks, { turnNotes });
+            hooks.onConfetti?.(p.idx, 20);
+            markFired(state, 'goal_pioneer');
+            addLog(state, `🏕️ ${p.name} が手形をすべて完済して開拓地ゴール！再出発ボーナス +${data.formatMoney(bonus)}！`, 'good', hooks);
+            await presentResult(hooks, p, {
+              badge: '🏕️ 開拓地フィニッシュ！',
+              title: '開拓地から再出発！',
+              text: `借金ゼロでゴール到達！再出発ボーナス ${data.formatMoney(bonus)} を獲得！`,
+              delta: bonus,
+              countryId: p.countryId,
+              mood: 'happy',
+              tone: 'goal'
+            }, turnNotes, spinNum);
+          }
+        } else {
+          p.finished = false;
+          p.inPioneerWork = true;
+          markFired(state, 'pioneer_work_start');
+          addLog(state, `🪓 ${p.name} は開拓地に到着！残り手形 ${p.notes}枚 を完済するまでバイトが続きます！`, 'warn', hooks);
           await presentResult(hooks, p, {
-            badge: '🏕️ 開拓地フィニッシュ！',
-            title: '開拓地から再出発！',
-            text: `借金ゼロでゴール到達！再出発ボーナス ${data.formatMoney(bonus)} を獲得！`,
-            delta: bonus,
+            badge: `🪓 開拓地バイト開始（残手形 ${p.notes}枚）`,
+            title: 'まだゴールできません！',
+            text: `手形が ${p.notes}枚 残っています（完済額 ${data.formatMoney(p.notes * data.NOTE_REPAY)}）。\n次のターンからここでルーレットを回してアルバイト（出目×${data.formatMoney(data.PIONEER_WORK_RATE)}）をし、全額返済できたらゴールです！`,
+            delta: 0,
             countryId: p.countryId,
-            mood: 'happy',
-            tone: 'goal'
+            mood: 'hurt',
+            tone: 'bad'
           }, turnNotes, spinNum);
         }
         break;

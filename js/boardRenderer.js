@@ -362,7 +362,7 @@ window.PBJBoard = (() => {
     drawRouteBanner(c, 2890, 1390, '🎲 大逆転', '#d97706');
 
     drawRouteBanner(c, 748, 210, '👑 億万長者の道', '#ca8a04');
-    drawRouteBanner(c, 815, 625, '🏕️ 開拓地ルート（返済不能）', '#92400e');
+    drawRouteBanner(c, 815, 625, '🏕️ 開拓地ルート（手形返済バイト）', '#92400e');
 
     // 7. Printed classic colorful Game of Life tiles!
     for (const t of data.TILE_LIST) {
@@ -540,7 +540,9 @@ window.PBJBoard = (() => {
     roulette_gamble: { fill: '#d97706', top: '#fde047', border: '#ffffff', text: '#ffffff', icon: '🎡' },
     stop_reckoning: { fill: '#991b1b', top: '#fca5a5', border: '#fde047', text: '#ffffff', icon: '⚖️' },
     pioneer_event: { fill: '#a16207', top: '#fcd34d', border: '#fef3c7', text: '#ffffff', icon: '🪓' },
-    goal_pioneer: { fill: '#78350f', top: '#f59e0b', border: '#fde68a', text: '#ffffff', icon: '🏕️' }
+    goal_pioneer: { fill: '#78350f', top: '#f59e0b', border: '#fde68a', text: '#ffffff', icon: '🏕️' },
+    policy_boom: { fill: '#9333ea', top: '#d8b4fe', border: '#fef08a', text: '#ffffff', icon: '💡' },
+    policy_swap: { fill: '#db2777', top: '#f9a8d4', border: '#fef08a', text: '#ffffff', icon: '🔀' }
   };
 
   function drawPrintedTile(c, t) {
