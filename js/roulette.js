@@ -25,71 +25,87 @@ window.PBJRoulette = (() => {
   let spinning = false;
   let animState = null; // { startAngle, endAngle, startTime, duration, targetNum, onDone }
   let lastFrameTime = 0;
+  let lastStepNow = -1;
 
-  // Shared drawing function — used BOTH by the big close-up overlay AND the board-embedded miniature wheel!
-  function drawWheel(ctx, cx, cy, R, angle = wheelAngle, flapper = flapperAngle, opts = {}) {
-    const detailed = opts.detailed !== false;
-    ctx.save();
-    ctx.translate(cx, cy);
+  // Offscreen sprite cache keyed by "${roundedR}:${detailed}:${shadow}" (max 8 entries)
+  const wheelCache = new Map();
 
-    // 1. Cast drop shadow on surface / recessed well
-    if (opts.shadow !== false) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.38)';
-      ctx.beginPath();
-      ctx.ellipse(R * 0.04, R * 0.07, R * 1.04, R * 1.02, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+  function getWheelSprites(R, detailed, shadow) {
+    const keyR = Math.max(20, Math.round(R));
+    const key = `${keyR}:${detailed ? 1 : 0}:${shadow ? 1 : 0}`;
+    const existing = wheelCache.get(key);
+    if (existing) return existing;
+
+    if (wheelCache.size >= 8) {
+      const oldestKey = wheelCache.keys().next().value;
+      wheelCache.delete(oldestKey);
     }
 
-    // 2. Outer molded navy-black plastic bowl / dish
-    const rimGrad = ctx.createRadialGradient(-R * 0.28, -R * 0.32, R * 0.45, 0, 0, R * 1.05);
+    const spriteDpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 1.5);
+    const pad = Math.ceil(keyR * 1.16);
+    const size = pad * 2;
+    const dishR = keyR * 0.89;
+
+    // 1. Static bowl canvas (drop shadow, molded rim, grip flutes, white collar)
+    const bowlCanvas = document.createElement('canvas');
+    bowlCanvas.width = Math.ceil(size * spriteDpr);
+    bowlCanvas.height = Math.ceil(size * spriteDpr);
+    const bctx = bowlCanvas.getContext('2d');
+    bctx.scale(spriteDpr, spriteDpr);
+    bctx.translate(pad, pad);
+
+    if (shadow) {
+      bctx.fillStyle = 'rgba(15, 23, 42, 0.38)';
+      bctx.beginPath();
+      bctx.ellipse(keyR * 0.04, keyR * 0.07, keyR * 1.04, keyR * 1.02, 0, 0, Math.PI * 2);
+      bctx.fill();
+    }
+
+    const rimGrad = bctx.createRadialGradient(-keyR * 0.28, -keyR * 0.32, keyR * 0.45, 0, 0, keyR * 1.05);
     rimGrad.addColorStop(0, '#334155');
     rimGrad.addColorStop(0.7, '#0f172a');
     rimGrad.addColorStop(1, '#020617');
-    ctx.fillStyle = rimGrad;
-    ctx.beginPath();
-    ctx.arc(0, 0, R, 0, Math.PI * 2);
-    ctx.fill();
+    bctx.fillStyle = rimGrad;
+    bctx.beginPath();
+    bctx.arc(0, 0, keyR, 0, Math.PI * 2);
+    bctx.fill();
 
-    // Subtle molded outer grip flutes
     if (detailed) {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
-      ctx.lineWidth = Math.max(1.5, R * 0.015);
+      bctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+      bctx.lineWidth = Math.max(1.5, keyR * 0.015);
       for (let i = 0; i < 40; i++) {
         const a = (i / 40) * Math.PI * 2;
-        ctx.beginPath();
-        ctx.moveTo(Math.cos(a) * R * 0.91, Math.sin(a) * R * 0.91);
-        ctx.lineTo(Math.cos(a) * R * 0.985, Math.sin(a) * R * 0.985);
-        ctx.stroke();
+        bctx.beginPath();
+        bctx.moveTo(Math.cos(a) * keyR * 0.91, Math.sin(a) * keyR * 0.91);
+        bctx.lineTo(Math.cos(a) * keyR * 0.985, Math.sin(a) * keyR * 0.985);
+        bctx.stroke();
       }
-      ctx.restore();
     }
 
-    // Inner bright metallic/white collar ring
-    const dishR = R * 0.89;
-    ctx.fillStyle = '#e2e8f0';
-    ctx.beginPath();
-    ctx.arc(0, 0, dishR + R * 0.022, 0, Math.PI * 2);
-    ctx.fill();
+    bctx.fillStyle = '#e2e8f0';
+    bctx.beginPath();
+    bctx.arc(0, 0, dishR + keyR * 0.022, 0, Math.PI * 2);
+    bctx.fill();
 
-    // 3. Rotating colorful 1..10 wedge disk
-    ctx.save();
-    ctx.rotate(angle);
+    // 2. Rotating disk canvas (10 wedges, dividers, numbers, pegs, hub, 3 spokes, gold cap)
+    const diskCanvas = document.createElement('canvas');
+    diskCanvas.width = Math.ceil(size * spriteDpr);
+    diskCanvas.height = Math.ceil(size * spriteDpr);
+    const dctx = diskCanvas.getContext('2d');
+    dctx.scale(spriteDpr, spriteDpr);
+    dctx.translate(pad, pad);
 
     for (let i = 0; i < SEGMENTS; i++) {
       const a0 = -Math.PI / 2 + i * SEG_ARC;
       const a1 = a0 + SEG_ARC;
       const mid = (a0 + a1) * 0.5;
 
-      // Wedge fill with subtle glossy sheen
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.arc(0, 0, dishR, a0, a1);
-      ctx.closePath();
+      dctx.beginPath();
+      dctx.moveTo(0, 0);
+      dctx.arc(0, 0, dishR, a0, a1);
+      dctx.closePath();
 
-      const wGrad = ctx.createRadialGradient(
+      const wGrad = dctx.createRadialGradient(
         Math.cos(mid) * dishR * 0.25,
         Math.sin(mid) * dishR * 0.25,
         dishR * 0.1,
@@ -100,117 +116,142 @@ window.PBJRoulette = (() => {
       wGrad.addColorStop(0, lightenHex(WEDGE_COLORS[i], 0.24));
       wGrad.addColorStop(0.55, WEDGE_COLORS[i]);
       wGrad.addColorStop(1, darkenHex(WEDGE_COLORS[i], 0.22));
-      ctx.fillStyle = wGrad;
-      ctx.fill();
+      dctx.fillStyle = wGrad;
+      dctx.fill();
 
-      // White molded divider ridge
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-      ctx.lineWidth = Math.max(1.5, R * 0.02);
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(Math.cos(a0) * dishR, Math.sin(a0) * dishR);
-      ctx.stroke();
+      dctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+      dctx.lineWidth = Math.max(1.5, keyR * 0.02);
+      dctx.beginPath();
+      dctx.moveTo(0, 0);
+      dctx.lineTo(Math.cos(a0) * dishR, Math.sin(a0) * dishR);
+      dctx.stroke();
 
-      // Number label (1..10)
-      ctx.save();
+      dctx.save();
       const numR = dishR * 0.67;
-      ctx.translate(Math.cos(mid) * numR, Math.sin(mid) * numR);
-      ctx.rotate(mid + Math.PI / 2);
-      const fontSize = Math.max(10, Math.round(R * 0.185));
-      ctx.font = `900 ${fontSize}px "M PLUS Rounded 1c", system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.lineWidth = Math.max(2, R * 0.028);
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
-      ctx.strokeText(String(i + 1), 0, 0);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(String(i + 1), 0, 0);
-      ctx.restore();
+      dctx.translate(Math.cos(mid) * numR, Math.sin(mid) * numR);
+      dctx.rotate(mid + Math.PI / 2);
+      const fontSize = Math.max(10, Math.round(keyR * 0.185));
+      dctx.font = `900 ${fontSize}px "M PLUS Rounded 1c", system-ui, sans-serif`;
+      dctx.textAlign = 'center';
+      dctx.textBaseline = 'middle';
+      dctx.lineWidth = Math.max(2, keyR * 0.028);
+      dctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+      dctx.strokeText(String(i + 1), 0, 0);
+      dctx.fillStyle = '#ffffff';
+      dctx.fillText(String(i + 1), 0, 0);
+      dctx.restore();
     }
 
-    // 4. Raised white plastic divider pegs at wedge boundaries
     const pegR = dishR * 0.91;
-    const pegSize = Math.max(2.6, R * 0.036);
+    const pegSize = Math.max(2.6, keyR * 0.036);
     for (let i = 0; i < SEGMENTS; i++) {
       const a = -Math.PI / 2 + i * SEG_ARC;
       const px = Math.cos(a) * pegR;
       const py = Math.sin(a) * pegR;
-      // Peg shadow
-      ctx.fillStyle = 'rgba(0,0,0,0.35)';
-      ctx.beginPath();
-      ctx.arc(px + pegSize * 0.25, py + pegSize * 0.35, pegSize * 1.05, 0, Math.PI * 2);
-      ctx.fill();
-      // Peg body
-      const pg = ctx.createRadialGradient(px - pegSize * 0.3, py - pegSize * 0.3, pegSize * 0.1, px, py, pegSize);
+      dctx.fillStyle = 'rgba(0,0,0,0.35)';
+      dctx.beginPath();
+      dctx.arc(px + pegSize * 0.25, py + pegSize * 0.35, pegSize * 1.05, 0, Math.PI * 2);
+      dctx.fill();
+      const pg = dctx.createRadialGradient(px - pegSize * 0.3, py - pegSize * 0.3, pegSize * 0.1, px, py, pegSize);
       pg.addColorStop(0, '#ffffff');
       pg.addColorStop(0.7, '#e2e8f0');
       pg.addColorStop(1, '#94a3b8');
-      ctx.fillStyle = pg;
-      ctx.beginPath();
-      ctx.arc(px, py, pegSize, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#334155';
-      ctx.lineWidth = Math.max(0.8, R * 0.008);
-      ctx.stroke();
+      dctx.fillStyle = pg;
+      dctx.beginPath();
+      dctx.arc(px, py, pegSize, 0, Math.PI * 2);
+      dctx.fill();
+      dctx.strokeStyle = '#334155';
+      dctx.lineWidth = Math.max(0.8, keyR * 0.008);
+      dctx.stroke();
     }
 
-    // 5. Inner hub ring + 3-spoke plastic spinner handle
-    const hubR = R * 0.3;
-    const hubShadow = ctx.createRadialGradient(0, R * 0.04, hubR * 0.2, 0, 0, hubR * 1.25);
+    const hubR = keyR * 0.3;
+    const hubShadow = dctx.createRadialGradient(0, keyR * 0.04, hubR * 0.2, 0, 0, hubR * 1.25);
     hubShadow.addColorStop(0, 'rgba(0,0,0,0.45)');
     hubShadow.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = hubShadow;
-    ctx.beginPath();
-    ctx.arc(0, 0, hubR * 1.25, 0, Math.PI * 2);
-    ctx.fill();
+    dctx.fillStyle = hubShadow;
+    dctx.beginPath();
+    dctx.arc(0, 0, hubR * 1.25, 0, Math.PI * 2);
+    dctx.fill();
 
-    // 3 sculpted spokes
     for (let s = 0; s < 3; s++) {
       const sa = (s * Math.PI * 2) / 3;
-      ctx.save();
-      ctx.rotate(sa);
-      ctx.fillStyle = '#f8fafc';
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = Math.max(1.2, R * 0.012);
-      roundRectPath(ctx, -R * 0.045, -hubR * 1.18, R * 0.09, hubR * 0.9, R * 0.035);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
+      dctx.save();
+      dctx.rotate(sa);
+      dctx.fillStyle = '#f8fafc';
+      dctx.strokeStyle = '#1e293b';
+      dctx.lineWidth = Math.max(1.2, keyR * 0.012);
+      roundRectPath(dctx, -keyR * 0.045, -hubR * 1.18, keyR * 0.09, hubR * 0.9, keyR * 0.035);
+      dctx.fill();
+      dctx.stroke();
+      dctx.restore();
     }
 
-    // Center glossy red/gold dome cap
-    const capGrad = ctx.createRadialGradient(-hubR * 0.28, -hubR * 0.3, hubR * 0.08, 0, 0, hubR);
+    const capGrad = dctx.createRadialGradient(-hubR * 0.28, -hubR * 0.3, hubR * 0.08, 0, 0, hubR);
     capGrad.addColorStop(0, '#fef08a');
     capGrad.addColorStop(0.45, '#f59e0b');
     capGrad.addColorStop(1, '#b45309');
-    ctx.fillStyle = capGrad;
-    ctx.beginPath();
-    ctx.arc(0, 0, hubR * 0.72, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.lineWidth = Math.max(1.8, R * 0.02);
-    ctx.strokeStyle = '#ffffff';
-    ctx.stroke();
+    dctx.fillStyle = capGrad;
+    dctx.beginPath();
+    dctx.arc(0, 0, hubR * 0.72, 0, Math.PI * 2);
+    dctx.fill();
+    dctx.lineWidth = Math.max(1.8, keyR * 0.02);
+    dctx.strokeStyle = '#ffffff';
+    dctx.stroke();
 
-    // Center embossed star / spin mark
-    ctx.fillStyle = '#78350f';
-    ctx.beginPath();
-    ctx.arc(0, 0, hubR * 0.22, 0, Math.PI * 2);
-    ctx.fill();
+    dctx.fillStyle = '#78350f';
+    dctx.beginPath();
+    dctx.arc(0, 0, hubR * 0.22, 0, Math.PI * 2);
+    dctx.fill();
 
-    ctx.restore(); // End rotating disk
-
-    // 6. Stationary specular glass sheen across the plastic dish
+    // 3. Stationary specular glass sheen canvas (optional)
+    let sheenCanvas = null;
     if (detailed) {
-      ctx.save();
-      const gloss = ctx.createLinearGradient(-R * 0.75, -R * 0.85, R * 0.4, R * 0.2);
+      sheenCanvas = document.createElement('canvas');
+      sheenCanvas.width = Math.ceil(size * spriteDpr);
+      sheenCanvas.height = Math.ceil(size * spriteDpr);
+      const sctx = sheenCanvas.getContext('2d');
+      sctx.scale(spriteDpr, spriteDpr);
+      sctx.translate(pad, pad);
+      const gloss = sctx.createLinearGradient(-keyR * 0.75, -keyR * 0.85, keyR * 0.4, keyR * 0.2);
       gloss.addColorStop(0, 'rgba(255,255,255,0.22)');
       gloss.addColorStop(0.32, 'rgba(255,255,255,0.04)');
       gloss.addColorStop(0.55, 'rgba(255,255,255,0)');
-      ctx.fillStyle = gloss;
-      ctx.beginPath();
-      ctx.arc(0, 0, dishR, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      sctx.fillStyle = gloss;
+      sctx.beginPath();
+      sctx.arc(0, 0, dishR, 0, Math.PI * 2);
+      sctx.fill();
+    }
+
+    const entry = { bowlCanvas, diskCanvas, sheenCanvas, pad, size, keyR };
+    wheelCache.set(key, entry);
+    return entry;
+  }
+
+  // Shared drawing function — used BOTH by the big close-up overlay AND the board-embedded miniature wheel!
+  function drawWheel(ctx, cx, cy, R, angle = wheelAngle, flapper = flapperAngle, opts = {}) {
+    const detailed = opts.detailed !== false;
+    const shadow = opts.shadow !== false;
+    const sp = getWheelSprites(R, detailed, shadow);
+    const scale = R / sp.keyR;
+    const drawPad = sp.pad * scale;
+    const drawSize = sp.size * scale;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // 1+2. Cached bowl & collar
+    ctx.drawImage(sp.bowlCanvas, -drawPad, -drawPad, drawSize, drawSize);
+
+    // 3+4+5. Cached rotating 1..10 wedge disk
+    ctx.save();
+    ctx.rotate(angle);
+    ctx.drawImage(sp.diskCanvas, -drawPad, -drawPad, drawSize, drawSize);
+    ctx.restore();
+
+    // 6. Cached stationary specular glass sheen
+    if (sp.sheenCanvas) {
+      ctx.drawImage(sp.sheenCanvas, -drawPad, -drawPad, drawSize, drawSize);
     }
 
     // 7. 12-o'clock RED RUBBER STOPPER FLAPPER (bends dynamically!)
@@ -228,12 +269,8 @@ window.PBJRoulette = (() => {
     ctx.closePath();
     ctx.fill();
 
-    // Rubber body
-    const fg = ctx.createLinearGradient(-R * 0.06, 0, R * 0.06, 0);
-    fg.addColorStop(0, '#dc2626');
-    fg.addColorStop(0.4, '#ef4444');
-    fg.addColorStop(1, '#991b1b');
-    ctx.fillStyle = fg;
+    // Rubber body (solid fill + subtle highlight triangle to avoid per-frame gradient alloc)
+    ctx.fillStyle = '#ef4444';
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = Math.max(1.5, R * 0.016);
     ctx.beginPath();
@@ -243,6 +280,14 @@ window.PBJRoulette = (() => {
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+
+    ctx.fillStyle = '#991b1b';
+    ctx.beginPath();
+    ctx.moveTo(0, -R * 0.01);
+    ctx.lineTo(R * 0.058, -R * 0.01);
+    ctx.lineTo(0, R * 0.22);
+    ctx.closePath();
+    ctx.fill();
 
     // Metallic pivot screw
     ctx.fillStyle = '#e2e8f0';
@@ -333,6 +378,8 @@ window.PBJRoulette = (() => {
   }
 
   function step(now) {
+    if (now === lastStepNow) return;
+    lastStepNow = now;
     if (!lastFrameTime) lastFrameTime = now;
     const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
     lastFrameTime = now;

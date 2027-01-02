@@ -165,8 +165,8 @@ const req = [
   'late_space', 'late_festival', 'late_jackpot',
   'policy_chosen', 'policy_upgrade', 'policy_boom', 'policy_swap',
   'partner', 'ally', 'ally_double',
-  'house_buy', 'stock_buy', 'stock_div', 'stock_div_2x',
-  'treasure', 'payday_pass', 'roulette_gamble', 'note_auto_repay',
+  'house_buy', 'stock_buy', 'stock_div', 'stock_div_2x', 'stock_crash',
+  'treasure', 'payday_pass', 'roulette_gamble', 'note_auto_repay', 'note_interest',
   'reckoning', 'goal', 'license_fee'
 ];
 for (const m of req) {
@@ -174,13 +174,14 @@ for (const m of req) {
 }
 assert(D.TILE_LIST.filter((t) => t.type === 'policy_boom').length >= 5, 'Expected >= 5 policy_boom tiles');
 assert(D.TILE_LIST.filter((t) => t.type === 'policy_swap').length >= 5, 'Expected >= 5 policy_swap tiles');
+assert(D.TILE_LIST.filter((t) => t.type === 'stock_crash').length >= 6, 'Expected >= 6 stock_crash tiles');
 console.log('ALL 6-panel deluxe mechanics verified: PASS');
 
-console.log('\n=== 3. Deterministic Policy Boom/Swap, Auto-Repay ($25K), Penalty & Pioneer Work Tests ===');
+console.log('\n=== 3. Deterministic Policy Boom/Swap, Auto-Repay ($25K), Payday Interest, Stock Multi-Buy & Crash Tests ===');
 assert.equal(D.NOTE_VALUE, 20000);
 assert.equal(D.NOTE_REPAY, 25000);
 assert.equal(D.NOTE_REPAY_RECKONING, 25000);
-assert.equal(D.PIONEER_WORK_RATE, 10000);
+assert.equal(D.NOTE_INTEREST, 2500);
 
 // 3a. Borrow $20,000 note on cash deficit, then auto-repay at $25,000 on next income
 {
@@ -199,59 +200,70 @@ assert.equal(D.PIONEER_WORK_RATE, 10000);
   assert.equal(st.eventsFired.note_auto_repay, 1);
 }
 
-// 3b. Checkpoint unpaid note penalty (stop_house_1 adds +1 note when notes > 0)
+// 3b. No checkpoint +1 penalty; payday deducts $2,500 interest per unpaid note (10%)
 {
-  const st = E.createInitialState([{ name: 'Late', countryId: 'japan', colorIdx: 1, isCpu: false }], 1);
+  const st = E.createInitialState([{ name: 'Interest', countryId: 'japan', colorIdx: 1, isCpu: false }], 1);
   const p = st.players[0];
   p.tileId = 's1_17'; // right before stop_house_1 (s1_18)
   p.cash = 0;
   p.notes = 1;
-  // No askHouseChoice hook -> skips buying, isolating the checkpoint penalty (+1 note)
   await E.runTurn(st, {}, () => 0.5);
   assert.equal(p.tileId, 'stop_house_1');
-  assert.equal(p.notes, 2, 'Stopping on checkpoint with unpaid note must add +1 penalty note');
-  assert.equal(st.eventsFired.checkpoint_note_penalty, 1);
+  assert.equal(p.notes, 1, 'Stopping on checkpoint must NOT add +1 penalty note anymore');
+
+  // Passing payday with 3 notes, salary $20,000 (policyId null) -> interest $7,500, net +$12,500
+  const paydayTile = D.TILE_LIST.find((t) => t.type === 'payday' && D.TILES[t.next[0]]?.type === 'treasure');
+  const prevPayday = D.TILE_LIST.find((t) => t.next.includes(paydayTile.id));
+  p.tileId = prevPayday.id;
+  p.policyId = null;
+  p.cash = 5000;
+  p.notes = 3;
+  // Roll 2 (rng = 0.15) -> passes paydayTile, lands on treasure (zero cash change)
+  await E.runTurn(st, {}, () => 0.15);
+  assert.equal(p.tileId, paydayTile.next[0]);
+  assert.equal(p.cash, 17500); // 5000 + (20000 - 7500)
+  assert.equal(p.notes, 3);
+  assert.equal(p.stats.interestPaid, 7500);
+  assert.equal(st.eventsFired.note_interest, 1);
+
+  // Passing payday with 1 note, salary $40,000 (D.POLICIES[5] linear_rail R1) -> interest $2,500, net +$37,500 -> cash $42,500 -> auto-repay 1 note (-$25,000)
+  p.tileId = prevPayday.id;
+  p.policyId = D.POLICIES[5].id;
+  p.policyRank = 1;
+  p.cash = 5000;
+  p.notes = 1;
+  await E.runTurn(st, {}, () => 0.15);
+  assert.equal(p.notes, 0, 'Net payday pushing cash >= $25K must auto-repay note after deducting interest');
+  assert.equal(p.cash, 17500); // 5000 + (40000 - 2500) - 25000
 }
 
-// 3c. stop_reckoning keeps notes -> routes to pio_0 -> goal_pioneer requires work until notes === 0!
+// 3c. stop_reckoning routes to Pioneer with unpaid notes, goal_pioneer finishes IMMEDIATELY (no forced work loop)
 {
   const st = E.createInitialState([{ name: 'Pioneer', countryId: 'france', colorIdx: 3, isCpu: false }], 1);
   const p = st.players[0];
   p.tileId = 'fin_26';
   p.cash = 5000;
-  p.notes = 3;
+  p.notes = 2;
   await E.runTurn(st, {}, () => 0.5);
   assert.equal(p.tileId, 'stop_reckoning');
   assert.equal(p.cash, 5000, 'Reckoning must NOT wipe cash');
-  assert.equal(p.notes, 3, 'Reckoning must preserve unpaid notes for Pioneer work');
+  assert.equal(p.notes, 2, 'Reckoning must preserve unpaid notes');
   assert.equal(p.pendingNext, 'pio_0');
   assert.equal(st.eventsFired.pioneer_exile, 1);
 
-  // Move straight to goal_pioneer with 3 notes remaining and $5,000 cash (needs $75,000 total -> $70,000 more)
+  // Step straight from pio_2 onto goal_pioneer (roll 1 via rng=0.01) with 2 notes and $0 cash
   p.tileId = 'pio_2';
-  await E.runTurn(st, {}, () => 0.5);
+  p.cash = 0;
+  p.notes = 2;
+  await E.runTurn(st, {}, () => 0.01);
   assert.equal(p.tileId, 'goal_pioneer');
-  assert.equal(p.finished, false, 'Cannot finish at goal_pioneer while notes remain!');
-  assert.equal(p.inPioneerWork, true);
-
-  // Work turn 1: roll 5 (rng=0.45) -> wage $50,000 (skip pioneer_event), total $55,000 -> auto-repays 2 notes ($50K), leaves $5,000 & 1 note
-  // Use a deterministic cash setup just before work turns so test is exact regardless of random pio_2? Wait: pio_2 already ran!
-  p.cash = 5000;
-  p.notes = 3;
-  await E.runTurn(st, {}, () => 0.45); // roll 5 -> +$50,000 -> auto-repay 2 notes (-$50,000) -> 1 note left
-  assert.equal(p.tileId, 'goal_pioneer');
-  assert.equal(p.finished, false, 'Still 1 note remaining -> cannot finish yet!');
-  assert.equal(p.notes, 1);
-  assert.equal(p.cash, 5000);
-
-  // Work turn 2: roll 3 (rng=0.25) -> wage $30,000 -> total $35,000 -> auto-repays final note (-$25,000) -> finishes!
-  await E.runTurn(st, {}, () => 0.25);
-  assert.equal(p.finished, true);
+  assert.equal(p.finished, true, 'goal_pioneer must finish immediately without forced part-time work loop');
   assert.equal(p.inPioneerWork, false);
   assert.equal(p.goalType, 'pioneer');
-  assert.equal(p.notes, 0);
-  assert.equal(p.cash, 10000 + D.PIONEER_FINISH_BONUS);
+  assert.equal(p.cash, D.PIONEER_FINISH_BONUS);
+  assert.equal(p.notes, 2, '$20K finish bonus < $25K so notes remain for final settlement');
   const settlement = await E.computeSettlement(st, {}, () => 0.5);
+  assert.equal(settlement.rows[0].noteRepay, -50000);
   assert(settlement.awards.some((a) => a.title.includes('開拓地サバイバー')), 'Pioneer Survivor award missing');
 }
 
@@ -333,4 +345,42 @@ assert.equal(D.PIONEER_WORK_RATE, 10000);
   assert.equal(settlement.rows[0].awardBonus, 150000 + 100000 + 80000);
   assert.equal(settlement.grandAward.winner, 'AwardChamp');
 }
-console.log('Policy Boom/Swap, Auto-Repay ($25K), Penalty, Pioneer Work & Award Ceremony: PASS');
+
+// 3g. Stock multi-buy (10+ shares, 3 copies of #4), multiplied dividends, and stock_crash loss
+{
+  const st = E.createInitialState([
+    { name: 'Investor', countryId: 'poland', colorIdx: 0, isCpu: false },
+    { name: 'NoStock', countryId: 'japan', colorIdx: 1, isCpu: false }
+  ], 99);
+  const p1 = st.players[0];
+  const p2 = st.players[1];
+  p1.cash = 600000;
+  p2.cash = 50000;
+
+  for (let n = 1; n <= 9; n++) {
+    assert.equal(E.buyStock(st, 0, n), true, `Buying stock #${n} should succeed`);
+  }
+  assert.equal(E.buyStock(st, 0, 4), true, 'Buying 2nd copy of #4 should succeed');
+  assert.equal(E.buyStock(st, 0, 4), true, 'Buying 3rd copy of #4 should succeed');
+  assert.equal(p1.stocks.length, 11);
+  assert(st.eventsFired.stock_buy_multi >= 2, 'stock_buy_multi must fire on duplicate buys');
+
+  // Spin #4 by P2 -> P1 holds 3 copies -> +$60,000 dividend
+  E.resolveSpinBonuses(st, 1, 4);
+  assert.equal(p1.stats.stockIncome, 60000);
+  assert.equal(p1.cash, 110000); // 600K - 550K + 60K
+
+  // Land P1 onto a stock_crash tile (rng=0.01 rolls 1 & picks STOCK_CRASH_EVENTS[0] perShare=$20,000)
+  const crashTile = D.TILE_LIST.find((t) => t.type === 'stock_crash');
+  const prevCrash = D.TILE_LIST.find((t) => t.next.includes(crashTile.id));
+  p1.tileId = prevCrash.id;
+  await E.runTurn(st, {}, () => 0.01);
+  assert.equal(p1.tileId, crashTile.id);
+  assert.equal(st.eventsFired.stock_crash, 1);
+  const expectedLoss = 11 * D.STOCK_CRASH_EVENTS[0].perShare;
+  assert.equal(p1.stats.stockLoss, expectedLoss, 'Investor must lose perShare * total shares held');
+  assert.equal(p1.stats.badEvents, 1);
+  assert.equal(p2.cash, 50000, 'Player with 0 stocks must take zero crash damage');
+  assert.equal(p2.stats.badEvents, 0);
+}
+console.log('Policy Boom/Swap, Auto-Repay ($25K), Payday Interest, Stock Multi-Buy, Crash & Award Ceremony: PASS');

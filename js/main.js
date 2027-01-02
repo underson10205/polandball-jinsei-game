@@ -27,6 +27,40 @@ window.PBJMain = (() => {
   let currentModalPromptId = null;
   let currentModalCleanup = null;
   let currentRoulettePromptId = null;
+  let lastLogSig = '';
+  let lastTraySig = '';
+
+  const ballUrlCache = new Map();
+  let ballCacheCanvas = null;
+
+  function getBallImageUrl(countryId, mood = 'normal', size = 64) {
+    const key = `${countryId}:${mood}:${size}`;
+    const cached = ballUrlCache.get(key);
+    if (cached) return cached;
+    if (!ballCacheCanvas) ballCacheCanvas = document.createElement('canvas');
+    ballCacheCanvas.width = size;
+    ballCacheCanvas.height = size;
+    PB.renderBallToCanvas(ballCacheCanvas, countryId, mood, 0);
+    const url = ballCacheCanvas.toDataURL('image/png');
+    ballUrlCache.set(key, url);
+    return url;
+  }
+
+  function formatStockSummary(stocks, verbose = false) {
+    if (!stocks || stocks.length === 0) return '';
+    const counts = {};
+    for (const n of stocks) counts[n] = (counts[n] || 0) + 1;
+    const nums = Object.keys(counts).map(Number).sort((a, b) => a - b);
+    return nums.map((n) => {
+      const c = counts[n];
+      if (verbose) {
+        const st = D.getStockByNum(n);
+        const name = st ? st.name : '';
+        return `#${n}${name}${c > 1 ? `×${c}株` : ''}`;
+      }
+      return c > 1 ? `#${n}×${c}` : `#${n}`;
+    }).join(' ');
+  }
 
   function getMyPid() {
     return mode === 'guest' ? N.getMyPid() : 0;
@@ -48,6 +82,7 @@ window.PBJMain = (() => {
   function showScreen(id) {
     document.querySelectorAll('.screen').forEach((s) => s.classList.remove('active'));
     $(id)?.classList.add('active');
+    if (B && typeof B.setPaused === 'function') B.setPaused(id !== 'screen-board');
     if (id === 'screen-board') {
       setTimeout(() => B.resize(), 40);
     }
@@ -200,13 +235,14 @@ window.PBJMain = (() => {
     D.PLAYABLE_COUNTRIES.forEach((c) => {
       const card = document.createElement('div');
       card.className = 'country-card' + (target?.countryId === c.id ? ' active' : '');
-      const cv = document.createElement('canvas');
-      cv.width = 76; cv.height = 76;
+      const img = document.createElement('img');
+      img.width = 76; img.height = 76;
+      img.alt = c.name;
+      img.src = getBallImageUrl(c.id, 'normal', 76);
       const lbl = document.createElement('span');
       lbl.textContent = c.name;
-      card.appendChild(cv);
+      card.appendChild(img);
       card.appendChild(lbl);
-      PB.renderBallToCanvas(cv, c.id, 'normal', 0);
 
       card.addEventListener('click', () => {
         if (!target) return;
@@ -468,6 +504,8 @@ window.PBJMain = (() => {
 
   // ==================== BOARD & GAMEPLAY ====================
   function startGame() {
+    lastLogSig = '';
+    lastTraySig = '';
     gameState = E.createInitialState(lobbySlots);
     if (mode === 'host') {
       N.broadcast({ type: 'game_start', state: gameState });
@@ -481,6 +519,8 @@ window.PBJMain = (() => {
   let introCamTimer = null;
 
   function enterBoardView() {
+    lastLogSig = '';
+    lastTraySig = '';
     showScreen('screen-board');
     B.init($('board-canvas'));
     B.syncState(gameState);
@@ -515,14 +555,29 @@ window.PBJMain = (() => {
 
   function renderLog() {
     if (!gameState) return;
+    const head = gameState.log[0];
+    const sig = `${gameState.log.length}:${head ? head.round + ':' + head.text : ''}`;
+    if (sig === lastLogSig) return;
+    lastLogSig = sig;
     const list = $('board-log');
-    list.innerHTML = gameState.log.map((item) =>
+    list.innerHTML = gameState.log.slice(0, 50).map((item) =>
       `<div class="log-item ${item.tone || 'info'}"><small>R${item.round}</small> ${escapeHtml(item.text)}</div>`
     ).join('');
   }
 
   function renderPlayerTrays() {
     if (!gameState) return;
+    const traySig = JSON.stringify({
+      t: gameState.turnIdx,
+      ph: gameState.phase,
+      ps: gameState.players.map((p) => [
+        p.cash, p.notes, p.policyId, p.policyRank, p.finished, p.finishOrder,
+        p.partner?.id || '', (p.allies || []).length, p.baseIds, p.stocks, (p.treasures || []).length, p.name, p.countryId, p.colorIdx
+      ])
+    });
+    if (traySig === lastTraySig) return;
+    lastTraySig = traySig;
+
     const box = $('player-trays');
     box.innerHTML = '';
     gameState.players.forEach((p, idx) => {
@@ -531,12 +586,13 @@ window.PBJMain = (() => {
       const sal = E.getCurrentSalary(p);
       const ownedBases = (p.baseIds || []).map((id) => D.getBaseById(id)).filter(Boolean);
       const treasureVal = (p.treasures || []).reduce((s, t) => s + t.value, 0);
+      const stockSummary = formatStockSummary(p.stocks);
 
       const card = document.createElement('div');
       card.className = 'tray-card' + (gameState.turnIdx === idx && gameState.phase === 'playing' ? ' active' : '');
       card.innerHTML = `
         <div class="tray-head">
-          <canvas class="tray-avatar" width="52" height="52"></canvas>
+          <img class="tray-avatar" width="52" height="52" alt="" src="${getBallImageUrl(p.countryId, p.finished ? 'happy' : 'normal', 52)}" />
           <div class="tray-head-info">
             <span class="tray-name" style="color:${col.dark}">● ${idx + 1}P ${escapeHtml(p.name)}${p.isCpu ? ' 🤖' : ''}</span>
             <span class="tray-cash">${D.formatMoney(p.cash)}</span>
@@ -550,29 +606,25 @@ window.PBJMain = (() => {
         <div class="tray-chips">
           ${p.finished ? `<span class="mini-chip goal">👑 ${p.finishOrder}着</span>` : ''}
           ${ownedBases.map((b) => `<span class="mini-chip base-jump" data-bid="${b.id}" title="マップで見る">📍${b.icon}${b.name}</span>`).join('')}
-          ${p.stocks.length ? `<span class="mini-chip">📈 株:${p.stocks.slice().sort((a,b)=>a-b).map((n)=>`#${n}`).join(' ')}</span>` : ''}
+          ${p.stocks.length ? `<span class="mini-chip">📈 株(${p.stocks.length}):${stockSummary}</span>` : ''}
           ${p.treasures.length ? `<span class="mini-chip">💎 ${p.treasures.length}個(${D.formatMoney(treasureVal).replace(',000', 'K')})</span>` : ''}
-          ${p.notes > 0 ? `<span class="mini-chip note">📝 手形×${p.notes}</span>` : ''}
+          ${p.notes > 0 ? `<span class="mini-chip note">📝 手形×${p.notes} (利息-${D.formatMoney(p.notes * D.NOTE_INTEREST).replace(',000', 'K')})</span>` : ''}
         </div>
       `;
 
-      PB.renderBallToCanvas(card.querySelector('.tray-avatar'), p.countryId, p.finished ? 'happy' : 'normal', 0);
-
-      // Always render live mini Polandball faces + names for Partner & ALL Allies!
+      // Always render cached mini Polandball faces + names for Partner & ALL Allies!
       const crewEl = card.querySelector('.tray-crew');
       if (p.partner) {
         const chip = document.createElement('span');
         chip.className = 'crew-chip partner';
-        chip.innerHTML = `<canvas width="28" height="28"></canvas><span>相棒:${escapeHtml(p.partner.name)}</span>`;
-        PB.renderBallToCanvas(chip.querySelector('canvas'), p.partner.id, 'happy', 0);
+        chip.innerHTML = `<img width="28" height="28" alt="" src="${getBallImageUrl(p.partner.id, 'happy', 28)}" /><span>相棒:${escapeHtml(p.partner.name)}</span>`;
         crewEl.appendChild(chip);
       }
       if ((p.allies || []).length > 0) {
         p.allies.forEach((ally) => {
           const chip = document.createElement('span');
           chip.className = 'crew-chip';
-          chip.innerHTML = `<canvas width="28" height="28"></canvas><span>${escapeHtml(ally.name)}</span>`;
-          PB.renderBallToCanvas(chip.querySelector('canvas'), ally.id, 'normal', 0);
+          chip.innerHTML = `<img width="28" height="28" alt="" src="${getBallImageUrl(ally.id, 'normal', 28)}" /><span>${escapeHtml(ally.name)}</span>`;
           crewEl.appendChild(chip);
         });
       }
@@ -724,17 +776,13 @@ window.PBJMain = (() => {
       return;
     }
     if (payload.isCpu) {
-      label.textContent = payload.inPioneerWork
-        ? `🤖 ${payload.activeIdx + 1}P ${payload.actorName}（開拓地バイト中…）`
-        : `🤖 ${payload.activeIdx + 1}P ${payload.actorName}（CPU思考中…）`;
+      label.textContent = `🤖 ${payload.activeIdx + 1}P ${payload.actorName}（CPU思考中…）`;
       return;
     }
 
     const interactive = canAct(payload.activePid, false);
     label.textContent = interactive
-      ? (payload.inPioneerWork
-        ? `🪓 ${payload.activeIdx + 1}P ${payload.actorName}（開拓地バイト：残手形${payload.notesCount}枚）`
-        : `${payload.activeIdx + 1}P ${payload.actorName} のターン！`)
+      ? `${payload.activeIdx + 1}P ${payload.actorName} のターン！`
       : `👀 ${payload.activeIdx + 1}P ${payload.actorName} のターン！（操作待ち…）`;
 
     if (!interactive) return;
@@ -749,11 +797,7 @@ window.PBJMain = (() => {
 
     const spinBtn = document.createElement('button');
     spinBtn.className = 'btn lg red';
-    if (payload.inPioneerWork) {
-      spinBtn.textContent = `🪓 アルバイトでルーレットを回す！（残手形${payload.notesCount}枚）`;
-    } else {
-      spinBtn.textContent = payload.needStartBranch ? '🚦 進路を選んでスタート！' : '🎡 ルーレットを回す！';
-    }
+    spinBtn.textContent = payload.needStartBranch ? '🚦 進路を選んでスタート！' : '🎡 ルーレットを回す！';
     spinBtn.onclick = () => {
       A.click();
       box.innerHTML = '';
@@ -776,13 +820,12 @@ window.PBJMain = (() => {
     if (payload.notesCount > 0) {
       const noteInfo = document.createElement('span');
       noteInfo.className = 'btn sm gold watch-only';
-      noteInfo.textContent = `📝 手形残 ${payload.notesCount}枚（$25Kで自動返済）`;
+      noteInfo.textContent = `📝 手形${payload.notesCount}枚（給料日利息-${D.formatMoney(payload.notesCount * D.NOTE_INTEREST)} / $25K自動返済）`;
       box.appendChild(noteInfo);
     }
   }
 
   function emitTurnDock(promptId, player) {
-    const inPioneerWork = Boolean(player.inPioneerWork || (player.tileId === 'goal_pioneer' && !player.finished));
     const payload = {
       promptId,
       activeIdx: player.idx,
@@ -791,9 +834,8 @@ window.PBJMain = (() => {
       isCpu: player.isCpu,
       finished: player.finished,
       goalType: player.goalType || null,
-      inPioneerWork,
       needStartBranch: player.tileId === 'start' && !player.pendingNext,
-      canBuyStock: !inPioneerWork && player.notes === 0 && player.cash >= 50000 && player.stocks.length < 9,
+      canBuyStock: player.notes === 0 && player.cash >= 50000,
       notesCount: player.notes
     };
     if (mode === 'host') N.broadcast({ type: 'ui_turn_dock', payload });
@@ -1184,21 +1226,34 @@ window.PBJMain = (() => {
     }
 
     if (payload.kind === 'stock_shop') {
+      const ownedList = payload.ownedStocks || [];
+      const ownedCounts = {};
+      for (const n of ownedList) ownedCounts[n] = (ownedCounts[n] || 0) + 1;
+      const totalOwned = ownedList.length;
+
       const m = showModal(`
         ${spectatorBar}
         <div class="modal-head">
           <span class="modal-badge good">📈 証券取引所（1株 $50,000）</span>
           <h3>どの番号の株を買いますか？</h3>
-          <p>誰かがその数字を出すたびに <strong>+$20,000 配当！</strong> ゴール時は $60,000 で換金！<br />現在の所持金：${D.formatMoney(payload.cash)}</p>
+          <p>誰かがその数字を出すたびに 1株 <strong>+$20,000 配当！</strong> 同じ株の買い増し（2株・3株…）もOK！<br />ただし「📉 株価急落」マスでは保有株数に応じた赤字に注意！<br />現在の所持金：${D.formatMoney(payload.cash)} ／ 総保有：${totalOwned}株</p>
         </div>
         <div class="stock-grid">
-          ${D.STOCKS.map((s) => `
-            <button class="stock-btn ${watchCls}" data-pick-key="stk_${s.num}" data-num="${s.num}" ${(payload.cash < s.cost || !interactive) ? 'disabled' : ''}>
-              <span class="stock-num" style="background:${s.color}">${s.num}</span>
-              <strong>${s.icon} ${s.name}</strong>
-              <small>配当 $20K</small>
-            </button>
-          `).join('')}
+          ${D.STOCKS.map((s) => {
+            const cnt = ownedCounts[s.num] || 0;
+            const cls = `stock-btn ${watchCls}${cnt > 0 ? ' has-owned' : ''}`;
+            const divText = cnt > 0
+              ? `配当 ${D.formatMoney(s.div)}/株（現在${D.formatMoney(s.div * cnt)}）`
+              : `配当 ${D.formatMoney(s.div)}/株`;
+            return `
+              <button class="${cls}" data-pick-key="stk_${s.num}" data-num="${s.num}" ${(payload.cash < s.cost || !interactive) ? 'disabled' : ''}>
+                <span class="stock-num" style="background:${s.color}">${s.num}</span>
+                <strong>${s.icon} ${s.name}</strong>
+                <small>${divText}</small>
+                ${cnt > 0 ? `<span class="stock-owned-badge">保有 ×${cnt}（買い増しOK）</span>` : ''}
+              </button>
+            `;
+          }).join('')}
         </div>
         <div class="modal-footer">
           ${interactive
@@ -1302,7 +1357,8 @@ window.PBJMain = (() => {
 
     if (payload.kind === 'event') {
       const ev = payload.ev;
-      if (ev.tone === 'good' || ev.tone === 'treasure' || ev.tone === 'goal') A.good();
+      if (ev.sfx === 'crash') A.crash();
+      else if (ev.tone === 'good' || ev.tone === 'treasure' || ev.tone === 'goal') A.good();
       else if (ev.tone === 'bad') A.bad();
       else if (ev.tone === 'partner') A.partner();
 
@@ -1504,7 +1560,11 @@ window.PBJMain = (() => {
   }
 
   function openSharedStockShopModal(player) {
-    return runHostPrompt('stock_shop', { cash: player.cash, actorName: player.name }, {
+    return runHostPrompt('stock_shop', {
+      cash: player.cash,
+      ownedStocks: (player.stocks || []).slice(),
+      actorName: player.name
+    }, {
       activePid: getOwnerPid(player),
       fallbackValue: null,
       decodeValue: (val) => (val ? Number(val) : null),
@@ -1575,12 +1635,15 @@ window.PBJMain = (() => {
     const ownedBases = (p.baseIds || []).map((id) => D.getBaseById(id)).filter(Boolean);
     const goalLabel = p.finished
       ? (p.goalType === 'pioneer' ? ' ／ 🏕️ 開拓地ゴール' : ' ／ 👑 億万長者の丘ゴール')
-      : (p.inPioneerWork || p.tileId === 'goal_pioneer' ? ' ／ 🪓 開拓地アルバイト中' : '');
+      : '';
+    const interestLine = p.notes > 0
+      ? `・給料日ごとに利息 ${D.formatMoney(p.notes * D.NOTE_INTEREST)}`
+      : '';
     const m = showModal(`
       <div class="modal-head">
         <span class="modal-badge">${p.idx + 1}P 資産・カード明細</span>
         <h3>${escapeHtml(p.name)}（${D.getCountryById(p.countryId).name}）</h3>
-        <p>現金：<strong>${D.formatMoney(p.cash)}</strong> ／ 約束手形：${p.notes}枚（返済額 ${D.formatMoney(p.notes * D.NOTE_REPAY)}・1枚$25,000で自動返済）${goalLabel}</p>
+        <p>現金：<strong>${D.formatMoney(p.cash)}</strong> ／ 約束手形：${p.notes}枚（返済額 ${D.formatMoney(p.notes * D.NOTE_REPAY)}・1枚$25,000で自動返済${interestLine}）${goalLabel}</p>
       </div>
       <div class="detail-grid">
         <div class="detail-box">
@@ -1593,9 +1656,9 @@ window.PBJMain = (() => {
           仲間：${p.allies.length ? p.allies.map((a) => a.name).join('・') : 'なし'}
         </div>
         <div class="detail-box">
-          <h4>🏡 保有拠点（${ownedBases.length}軒） ／ 📈 株券（${p.stocks.length}） ／ 💎 お宝（${p.treasures.length}）</h4>
+          <h4>🏡 保有拠点（${ownedBases.length}軒） ／ 📈 株券（${p.stocks.length}株） ／ 💎 お宝（${p.treasures.length}）</h4>
           拠点：${ownedBases.length ? ownedBases.map((b) => `${b.icon}${b.name}[${b.area}]`).join(' / ') : 'なし'}<br />
-          株券：${p.stocks.length ? p.stocks.map((n) => `#${n}`).join(', ') : 'なし'}<br />
+          株券：${p.stocks.length ? formatStockSummary(p.stocks, true) : 'なし'}<br />
           お宝：${p.treasures.length ? p.treasures.map((t) => `${t.icon}${t.name}(${D.formatMoney(t.value)})`).join(' / ') : 'なし'}
         </div>
       </div>
@@ -1615,8 +1678,9 @@ window.PBJMain = (() => {
       <div class="detail-grid">
         <div class="detail-box"><h4>🗺️ 全6エリア接続ボード ＆ 3回の3ルート分岐</h4>約295マス（1人あたり約160マス走行！）の長旅！序盤・中盤・終盤の3箇所でそれぞれ3ルートから進路を選べます。</div>
         <div class="detail-box"><h4>📜 国家施策・💡路線変更・🔀施策交換</h4>「空飛ぶ車販売国家」など11系統×3ランク。途中の<strong>「💡路線変更」</strong>でブームにより別の施策に変わったり、<strong>「🔀施策交換」</strong>で他プレイヤーと施策（ランク込み）を入れ替えられます！</div>
+        <div class="detail-box"><h4>📈 株の買い増しOK ＆ 📉 株価急落リスク</h4>1株$50,000で購入でき、<strong>同じ株を2株・3株と何株でも買い増し可能</strong>（配当も株数倍！）。ただしマップ上の<strong>「📉 株価急落」マス</strong>に誰かが止まると、保有株数に応じた赤字（1株-$15,000〜-$25,000）が全株主に発生します！</div>
         <div class="detail-box"><h4>🏡 全12拠点・マップ上に旗が建つ！</h4>購入した拠点は早い者勝ちでマップ上の建物に自分の旗とポーランドボールが建ちます。「🏡 拠点一覧」からいつでも確認＆ジャンプ可能！</div>
-        <div class="detail-box"><h4>⚖️ 約束手形・延滞ペナルティ・🏕️ 開拓地アルバイト</h4>手形は1枚<strong>$20,000</strong>借入 → 返済は常に<strong>$25,000</strong>（所持金が$25,000以上になると<strong>自動返済</strong>！）。チェックポイント（STOPマス）到着時に手形が残っていると<strong>延滞手形+1枚</strong>！ゴール手前の<strong>「決算日」</strong>で手形が残っていると<strong>「開拓地」ルート</strong>へ送られ、ルーレットのアルバイト（出目×$10,000）で<strong>完済するまでゴールできません</strong>！</div>
+        <div class="detail-box"><h4>⚖️ 約束手形（自動返済 ＆ 給料日利息10%）</h4>手形は1枚<strong>$20,000</strong>借入 → 返済は常に<strong>$25,000</strong>（所持金が$25,000以上になると<strong>自動返済</strong>！）。返せていない手形があると、<strong>給料日ごとに手形1枚につき -$2,500（1割）の利息</strong>が差し引かれます。ゴール手前の<strong>「決算日」</strong>で手形が残っていると<strong>「開拓地ルート」</strong>を進んでそのままゴールし、未返済手形は最終精算時に1枚$25,000で精算されます。</div>
         <div class="detail-box"><h4>🏆 特別賞の賞金 ＆ 1つずつ表彰式！</h4>ゴール後は「不動産王(+$150K)」「ベストパートナー＆仲間賞(+$120K)」「お宝コレクター賞(+$120K)」「波乱万丈賞(+$100K)」「開拓地サバイバー賞(+$80K)」を<strong>1つずつ表彰して賞金加算</strong>！そのあと最後に<strong>👑 大富豪キング＆総合ランキング</strong>を発表します！</div>
         <div class="detail-box"><h4>⏸ CPU確認モード</h4>CPUが止まった出来事は自動で消えず、「つぎへ ▶」を押すまで表示されます。急ぎたい時は上部の「⏸ CPU確認」で切替可能！</div>
       </div>
@@ -1729,6 +1793,8 @@ window.PBJMain = (() => {
       A.click();
       gameState = null;
       runningTurn = false;
+      lastLogSig = '';
+      lastTraySig = '';
       document.querySelector('.box-hero')?.classList.remove('compact');
       showScreen('screen-lobby');
       drawHeroPreview();

@@ -1,6 +1,14 @@
 // Audio Layer: Reused BGM/SE + Procedural Physical Tabletop Roulette & Toy Bill SFX
+// iPad / iOS hardening:
+//  - ONE persistent <audio> element for BGM (src swapped), so iOS keeps it "unlocked".
+//  - SE are decoded once into Web Audio buffers (no cloneNode() spam that starves
+//    iOS media slots and kills the BGM midway).
+//  - Watchdog + visibility/pageshow/touch hooks resume AudioContext and BGM
+//    whenever iOS silently suspends/pauses them.
+//  - Procedural noise buffers are cached and roulette ticks are rate-limited.
 window.PBJAudio = (() => {
   let ctx = null;
+  let master = null;
   let muted = false;
 
   const BGM_TRACKS = {
@@ -22,109 +30,266 @@ window.PBJAudio = (() => {
     levelup: 'se/se_happy_levelup.mp3',
     fanfare: 'se/se_happy_fanfare.mp3',
     gaan: 'se/se_shock_gaan.mp3',
+    thunder: 'se/se_shock_thunder.mp3',
     fail: 'se/se_sad_fail.mp3',
     surprise: 'se/se_emotion_surprise.mp3',
     heart: 'se/se_emotion_heart.mp3'
   };
 
-  let currentBgmKey = null;
-  let bgmAudio = null;
-  let pendingBgmKey = null;
-  const seCache = {};
+  let currentBgmKey = null;   // track the game WANTS to hear
+  let bgmEl = null;           // single persistent element
+  let bgmLoadedKey = null;    // track currently loaded into bgmEl
+  let bgmErrorRetries = 0;    // guard against infinite reload loops on broken/offline URLs
+  const seBuffers = {};       // key -> AudioBuffer
+  const seLoading = {};       // key -> Promise
+  const seFallback = {};      // key -> single HTMLAudio (only when no Web Audio)
+  const seLastPlay = {};      // key -> ms timestamp (dedupe bursts)
+  let noiseTickBuf = null;
+  let noiseBillBuf = null;
+  let lastTickAt = 0;
 
   function ensure() {
     if (muted) return null;
     if (!ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
-      ctx = new AC();
+      try {
+        ctx = new AC();
+        master = ctx.createGain();
+        master.gain.value = 1;
+        master.connect(ctx.destination);
+      } catch (_) { ctx = null; return null; }
     }
-    if (ctx.state === 'suspended') {
+    if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
       ctx.resume().catch(() => {});
     }
     return ctx;
   }
 
-  function unlockAudio() {
-    ensure();
-    if (pendingBgmKey && !muted) {
-      const k = pendingBgmKey;
-      pendingBgmKey = null;
-      playBgm(k);
-    } else if (bgmAudio && bgmAudio.paused && !muted && currentBgmKey) {
-      bgmAudio.play().catch(() => {});
+  function out() {
+    return master || (ctx && ctx.destination);
+  }
+
+  function getBgmEl() {
+    if (!bgmEl) {
+      bgmEl = new Audio();
+      bgmEl.loop = true;
+      bgmEl.preload = 'auto';
+      bgmEl.volume = 0.24;
+      bgmEl.setAttribute('playsinline', '');
+      // If iOS pauses/stalls/ends the track on its own, try to bring it back.
+      // Do not listen to 'suspend' because iOS Safari fires it on normal buffer completion.
+      ['pause', 'stalled', 'ended', 'error'].forEach(ev => {
+        bgmEl.addEventListener(ev, () => scheduleBgmRetry(ev === 'error' ? 1500 : 700));
+      });
+      bgmEl.addEventListener('playing', () => { bgmErrorRetries = 0; });
     }
+    return bgmEl;
+  }
+
+  let retryTimer = null;
+  function scheduleBgmRetry(delay) {
+    if (retryTimer) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      kickBgm();
+    }, delay);
+  }
+
+  function shouldBgmPlay() {
+    return !muted && !!currentBgmKey && (typeof document === 'undefined' || !document.hidden);
+  }
+
+  function kickBgm() {
+    if (!shouldBgmPlay()) return;
+    const el = getBgmEl();
+    if (bgmLoadedKey !== currentBgmKey) {
+      bgmLoadedKey = currentBgmKey;
+      el.src = BGM_TRACKS[currentBgmKey];
+      try { el.load(); } catch (_) {}
+    } else if (el.error) {
+      // Media error (decoder reset under memory pressure) → reload same track up to 5 times
+      if (bgmErrorRetries >= 5) return;
+      bgmErrorRetries += 1;
+      const t = el.currentTime || 0;
+      el.src = BGM_TRACKS[currentBgmKey];
+      try { el.load(); el.currentTime = t; } catch (_) {}
+    }
+    if (el.paused || el.ended) {
+      const p = el.play();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    }
+  }
+
+  function unlockAudio() {
+    bgmErrorRetries = 0;
+    const c = ensure();
+    if (c) preloadAllSe();
+    kickBgm();
   }
 
   if (typeof window !== 'undefined') {
     window.addEventListener('pointerdown', unlockAudio, { passive: true });
+    window.addEventListener('touchend', unlockAudio, { passive: true });
     window.addEventListener('keydown', unlockAudio, { passive: true });
+    window.addEventListener('pageshow', () => { ensure(); kickBgm(); });
+    window.addEventListener('focus', () => { ensure(); kickBgm(); });
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          if (bgmEl && !bgmEl.paused) { try { bgmEl.pause(); } catch (_) {} }
+        } else {
+          ensure();
+          kickBgm();
+        }
+      });
+    }
+    // Watchdog: iPad can silently drop audio under load. Check every 3s.
+    setInterval(() => {
+      if (!shouldBgmPlay()) return;
+      if (ctx && (ctx.state === 'suspended' || ctx.state === 'interrupted')) {
+        ctx.resume().catch(() => {});
+      }
+      if (bgmEl && (bgmEl.paused || bgmEl.ended || bgmEl.error)) kickBgm();
+    }, 3000);
   }
 
   function playBgm(key) {
     if (!BGM_TRACKS[key]) return;
-    if (currentBgmKey === key && bgmAudio) {
-      if (!muted && bgmAudio.paused) {
-        bgmAudio.play().catch(() => { pendingBgmKey = key; });
-      }
+    bgmErrorRetries = 0;
+    if (currentBgmKey === key && bgmEl && bgmLoadedKey === key) {
+      kickBgm();
       return;
     }
-    stopBgm();
     currentBgmKey = key;
-    const audio = new Audio(BGM_TRACKS[key]);
-    audio.loop = true;
-    audio.volume = 0.24;
-    bgmAudio = audio;
-    if (!muted) {
-      const p = audio.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch(() => { pendingBgmKey = key; });
-      }
-    }
+    const el = getBgmEl();
+    try { el.pause(); } catch (_) {}
+    bgmLoadedKey = key;
+    el.src = BGM_TRACKS[key];
+    try { el.load(); } catch (_) {}
+    kickBgm();
   }
 
   function stopBgm() {
-    if (bgmAudio) {
-      try {
-        bgmAudio.pause();
-        bgmAudio.currentTime = 0;
-      } catch (_) {}
-      bgmAudio = null;
-    }
     currentBgmKey = null;
+    if (bgmEl) {
+      try {
+        bgmEl.pause();
+        bgmEl.currentTime = 0;
+      } catch (_) {}
+    }
+  }
+
+  function loadSe(key) {
+    if (seBuffers[key] || seLoading[key]) return seLoading[key] || Promise.resolve(seBuffers[key]);
+    const c = ctx;
+    if (!c || typeof fetch !== 'function') return Promise.resolve(null);
+    seLoading[key] = fetch(SE_TRACKS[key])
+      .then(r => {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.arrayBuffer();
+      })
+      .then(ab => new Promise((res, rej) => {
+        // Safari older versions only support callback form
+        const pr = c.decodeAudioData(ab, res, rej);
+        if (pr && typeof pr.then === 'function') pr.then(res, rej);
+      }))
+      .then(buf => { seBuffers[key] = buf; return buf; })
+      .catch(() => { seLoading[key] = null; return null; });
+    return seLoading[key];
+  }
+
+  let preloaded = false;
+  function preloadAllSe() {
+    if (preloaded || !ctx) return;
+    preloaded = true;
+    Object.keys(SE_TRACKS).forEach(k => loadSe(k));
+  }
+
+  function playBuffer(buf, vol) {
+    const c = ctx;
+    if (!c || !buf) return;
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    const g = c.createGain();
+    g.gain.value = vol;
+    src.connect(g);
+    g.connect(out());
+    src.onended = () => {
+      try { src.disconnect(); g.disconnect(); } catch (_) {}
+    };
+    src.start();
   }
 
   function playSe(key, vol = 0.5) {
     if (muted || !SE_TRACKS[key]) return;
+    const now = Date.now();
+    if (seLastPlay[key] && now - seLastPlay[key] < 60) return; // burst dedupe
+    seLastPlay[key] = now;
     try {
-      if (!seCache[key]) {
-        const base = new Audio(SE_TRACKS[key]);
-        base.preload = 'auto';
-        seCache[key] = base;
+      const c = ensure();
+      if (c) {
+        if (seBuffers[key]) {
+          playBuffer(seBuffers[key], vol);
+        } else {
+          loadSe(key).then(buf => {
+            if (buf && Date.now() - now < 600) playBuffer(buf, vol);
+          });
+        }
+        return;
       }
-      const inst = seCache[key].cloneNode();
-      inst.volume = vol;
-      const p = inst.play();
+      // Fallback (no Web Audio): one reusable element per SE, never cloned
+      if (!seFallback[key]) {
+        const a = new Audio(SE_TRACKS[key]);
+        a.preload = 'auto';
+        seFallback[key] = a;
+      }
+      const a = seFallback[key];
+      a.volume = vol;
+      try { a.currentTime = 0; } catch (_) {}
+      const p = a.play();
       if (p && typeof p.catch === 'function') p.catch(() => {});
     } catch (_) {}
+  }
+
+  function getTickNoise(c) {
+    if (!noiseTickBuf || noiseTickBuf.sampleRate !== c.sampleRate) {
+      const bufSize = Math.floor(c.sampleRate * 0.018);
+      noiseTickBuf = c.createBuffer(1, bufSize, c.sampleRate);
+      const data = noiseTickBuf.getChannelData(0);
+      for (let i = 0; i < bufSize; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufSize * 0.22));
+      }
+    }
+    return noiseTickBuf;
+  }
+
+  function getBillNoise(c) {
+    if (!noiseBillBuf || noiseBillBuf.sampleRate !== c.sampleRate) {
+      const bufSize = Math.floor(c.sampleRate * 0.07);
+      noiseBillBuf = c.createBuffer(1, bufSize, c.sampleRate);
+      const d = noiseBillBuf.getChannelData(0);
+      for (let i = 0; i < bufSize; i++) {
+        d[i] = (Math.random() * 2 - 1) * Math.sin((i / bufSize) * Math.PI);
+      }
+    }
+    return noiseBillBuf;
   }
 
   // Tactile physical plastic peg hitting red rubber flapper!
   function rouletteTick(speedNorm = 0.5) {
     const c = ensure();
     if (!c) return;
+    const nowMs = performance.now();
+    if (nowMs - lastTickAt < 28) return; // cap node creation rate on fast spins
+    lastTickAt = nowMs;
     const t = c.currentTime;
     const clamped = Math.max(0.08, Math.min(1, speedNorm));
 
     // Short filtered noise click (rubber snap)
-    const bufSize = Math.floor(c.sampleRate * 0.018);
-    const buf = c.createBuffer(1, bufSize, c.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < bufSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufSize * 0.22));
-    }
     const noise = c.createBufferSource();
-    noise.buffer = buf;
+    noise.buffer = getTickNoise(c);
+    noise.playbackRate.value = 0.9 + Math.random() * 0.2;
 
     const filter = c.createBiquadFilter();
     filter.type = 'bandpass';
@@ -137,7 +302,10 @@ window.PBJAudio = (() => {
 
     noise.connect(filter);
     filter.connect(ng);
-    ng.connect(c.destination);
+    ng.connect(out());
+    noise.onended = () => {
+      try { noise.disconnect(); filter.disconnect(); ng.disconnect(); } catch (_) {}
+    };
     noise.start(t);
 
     // Woody/plastic resonant body knock
@@ -150,7 +318,10 @@ window.PBJAudio = (() => {
     og.gain.setValueAtTime(0.11 + clamped * 0.08, t);
     og.gain.exponentialRampToValueAtTime(0.001, t + 0.036);
     osc.connect(og);
-    og.connect(c.destination);
+    og.connect(out());
+    osc.onended = () => {
+      try { osc.disconnect(); og.disconnect(); } catch (_) {}
+    };
     osc.start(t);
     osc.stop(t + 0.04);
   }
@@ -160,14 +331,9 @@ window.PBJAudio = (() => {
     const c = ensure();
     if (!c) return;
     const t = c.currentTime;
+    const buf = getBillNoise(c);
     for (let k = 0; k < 2; k++) {
       const start = t + k * 0.055;
-      const bufSize = Math.floor(c.sampleRate * 0.07);
-      const buf = c.createBuffer(1, bufSize, c.sampleRate);
-      const d = buf.getChannelData(0);
-      for (let i = 0; i < bufSize; i++) {
-        d[i] = (Math.random() * 2 - 1) * Math.sin((i / bufSize) * Math.PI);
-      }
       const src = c.createBufferSource();
       src.buffer = buf;
       const hp = c.createBiquadFilter();
@@ -178,7 +344,10 @@ window.PBJAudio = (() => {
       g.gain.exponentialRampToValueAtTime(0.001, start + 0.07);
       src.connect(hp);
       hp.connect(g);
-      g.connect(c.destination);
+      g.connect(out());
+      src.onended = () => {
+        try { src.disconnect(); hp.disconnect(); g.disconnect(); } catch (_) {}
+      };
       src.start(start);
     }
   }
@@ -197,7 +366,10 @@ window.PBJAudio = (() => {
     g.gain.setValueAtTime(0.13, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
     osc.connect(g);
-    g.connect(c.destination);
+    g.connect(out());
+    osc.onended = () => {
+      try { osc.disconnect(); g.disconnect(); } catch (_) {}
+    };
     osc.start(t);
     osc.stop(t + 0.07);
   }
@@ -210,9 +382,11 @@ window.PBJAudio = (() => {
     isMuted: () => muted,
     toggleMute: () => {
       muted = !muted;
-      if (bgmAudio) {
-        if (muted) bgmAudio.pause();
-        else bgmAudio.play().catch(() => {});
+      if (muted) {
+        if (bgmEl) { try { bgmEl.pause(); } catch (_) {} }
+      } else {
+        ensure();
+        kickBgm();
       }
       return muted;
     },
@@ -230,6 +404,7 @@ window.PBJAudio = (() => {
     payday: () => { billRustle(); playSe('levelup', 0.56); },
     good: () => playSe('sparkle', 0.55),
     bad: () => playSe('gaan', 0.56),
+    crash: () => playSe('thunder', 0.58),
     partner: () => playSe('heart', 0.58),
     treasure: () => playSe('fanfare', 0.54),
     fanfare: () => playSe('fanfare', 0.62)

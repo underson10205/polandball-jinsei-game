@@ -8,12 +8,21 @@ window.PBJBoard = (() => {
   let totalW = 0;
   let totalH = 0;
 
-  // 3x2 chunked static cache (~1947x1680 per chunk, safe on all mobile GPUs!)
+  const isCompactGpu = typeof navigator !== 'undefined' && (
+    /iPad|iPhone|iPod|Android/i.test(navigator.userAgent || '') ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+  const getDpr = () => Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, isCompactGpu ? 1.5 : 2);
+  const chunkScale = isCompactGpu ? 0.75 : 1.0;
+
+  // 3x2 chunked static cache (~1947x1680 per chunk, scaled on compact/touch GPUs)
   const CHUNK_COLS = 3;
   const CHUNK_ROWS = 2;
   let chunkW = 0;
   let chunkH = 0;
   let staticChunks = [];
+  let cachedWoodBg = null;
+  let cachedWoodSize = '';
 
   const cam = {
     x: 2920,
@@ -44,6 +53,22 @@ window.PBJBoard = (() => {
   let lastPinchDist = 0;
   let rafId = null;
   let lastNow = 0;
+  let lastDrawNow = 0;
+  let paused = false;
+  let visListenerBound = false;
+
+  function ensureLoop() {
+    if (!paused && !rafId && canvas && (typeof document === 'undefined' || !document.hidden)) {
+      lastNow = performance.now();
+      lastDrawNow = 0;
+      rafId = requestAnimationFrame(loop);
+    }
+  }
+
+  function setPaused(flag) {
+    paused = Boolean(flag);
+    if (!paused) ensureLoop();
+  }
 
   function init(canvasEl) {
     canvas = canvasEl;
@@ -57,31 +82,37 @@ window.PBJBoard = (() => {
       bindCameraControls();
       window.addEventListener('resize', resize);
     }
+    if (!visListenerBound && typeof document !== 'undefined') {
+      visListenerBound = true;
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && !paused && !rafId && canvas) {
+          ensureLoop();
+        }
+      });
+    }
     resize();
     fitOverview(true);
-
-    if (!rafId) {
-      lastNow = performance.now();
-      rafId = requestAnimationFrame(loop);
-    }
+    ensureLoop();
   }
 
   function resize() {
     if (!canvas || !canvas.parentElement) return;
     const rect = canvas.parentElement.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = getDpr();
     const w = Math.max(320, Math.floor(rect.width));
     const h = Math.max(200, Math.floor(rect.height));
     canvas.width = Math.floor(w * dpr);
     canvas.height = Math.floor(h * dpr);
     canvas.style.width = w + 'px';
     canvas.style.height = h + 'px';
+    cachedWoodBg = null;
+    cachedWoodSize = '';
     if (cam.mode === 'overview') fitOverview(false);
   }
 
   function getOverviewZoom() {
     if (!canvas) return 0.2;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = getDpr();
     const vw = canvas.width / dpr;
     const vh = canvas.height / dpr;
     return Math.min(vw / (totalW - 60), vh / (totalH - 40)) * 0.96;
@@ -109,7 +140,7 @@ window.PBJBoard = (() => {
     const tile = data.TILES[p.tileId] || data.TILES.start;
     cam.tx = (vis ? vis.x : tile.x) + data.TABLE_MARGIN_X;
     cam.ty = (vis ? vis.y : tile.y) + data.TABLE_MARGIN_Y;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = getDpr();
     const vw = canvas ? canvas.width / dpr : 1200;
     cam.tzoom = vw < 600 ? 0.56 : 0.78;
     if (instant) {
@@ -126,7 +157,7 @@ window.PBJBoard = (() => {
     cam.mode = 'manual';
     cam.tx = b.x + data.TABLE_MARGIN_X;
     cam.ty = b.y + data.TABLE_MARGIN_Y;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = getDpr();
     const vw = canvas ? canvas.width / dpr : 1200;
     cam.tzoom = vw < 600 ? 0.65 : 0.92;
   }
@@ -206,10 +237,11 @@ window.PBJBoard = (() => {
     for (let row = 0; row < CHUNK_ROWS; row++) {
       for (let col = 0; col < CHUNK_COLS; col++) {
         const off = document.createElement('canvas');
-        off.width = chunkW;
-        off.height = chunkH;
+        off.width = Math.ceil(chunkW * chunkScale);
+        off.height = Math.ceil(chunkH * chunkScale);
         const c = off.getContext('2d');
         c.save();
+        c.scale(chunkScale, chunkScale);
         c.translate(-col * chunkW, -row * chunkH);
         renderStaticWorld(c);
         c.restore();
@@ -362,12 +394,28 @@ window.PBJBoard = (() => {
     drawRouteBanner(c, 2890, 1390, '🎲 大逆転', '#d97706');
 
     drawRouteBanner(c, 748, 210, '👑 億万長者の道', '#ca8a04');
-    drawRouteBanner(c, 815, 625, '🏕️ 開拓地ルート（手形返済バイト）', '#92400e');
+    drawRouteBanner(c, 815, 625, '🏕️ 開拓地ルート（再起の道）', '#92400e');
 
     // 7. Printed classic colorful Game of Life tiles!
     for (const t of data.TILE_LIST) {
       drawPrintedTile(c, t);
     }
+
+    // 7b. Bake non-animated 2.5D scenery into static chunks (saves ~45 draw calls/frame!)
+    const staticProps = [];
+    for (const m of data.MOUNTAINS) {
+      if (!m.volcano) staticProps.push({ y: m.y + 8, fn: () => drawMountain(c, m, 0) });
+    }
+    for (const b of data.BUILDINGS) {
+      if (b.type !== 'arch' && b.type !== 'pioneer_camp') {
+        staticProps.push({ y: b.y + 14, fn: () => drawBuilding(c, b, 0) });
+      }
+    }
+    for (const tr of data.TREES) {
+      staticProps.push({ y: tr.y + 6, fn: () => drawTree(c, tr) });
+    }
+    staticProps.sort((a, b) => a.y - b.y);
+    for (const sp of staticProps) sp.fn();
 
     // 8. Title logo crest on Panel 1 top-left corner area
     c.save();
@@ -542,7 +590,8 @@ window.PBJBoard = (() => {
     pioneer_event: { fill: '#a16207', top: '#fcd34d', border: '#fef3c7', text: '#ffffff', icon: '🪓' },
     goal_pioneer: { fill: '#78350f', top: '#f59e0b', border: '#fde68a', text: '#ffffff', icon: '🏕️' },
     policy_boom: { fill: '#9333ea', top: '#d8b4fe', border: '#fef08a', text: '#ffffff', icon: '💡' },
-    policy_swap: { fill: '#db2777', top: '#f9a8d4', border: '#fef08a', text: '#ffffff', icon: '🔀' }
+    policy_swap: { fill: '#db2777', top: '#f9a8d4', border: '#fef08a', text: '#ffffff', icon: '🔀' },
+    stock_crash: { fill: '#be123c', top: '#fda4af', border: '#fef08a', text: '#ffffff', icon: '📉' }
   };
 
   function drawPrintedTile(c, t) {
@@ -603,10 +652,20 @@ window.PBJBoard = (() => {
     c.save();
     c.translate(base.x, base.y);
 
-    // 1. Property Lot Pad (glowing owner border when purchased!)
+    // 1. Property Lot Pad (lightweight drop offset + outer glow stroke, zero shadowBlur!)
+    c.fillStyle = 'rgba(15, 23, 42, 0.18)';
+    roundRect(c, -65, -41, 136, 94, 18);
+    c.fill();
+    if (isOwned) {
+      c.save();
+      c.globalAlpha = 0.25;
+      c.lineWidth = 14;
+      c.strokeStyle = col.body;
+      roundRect(c, -68, -46, 136, 94, 18);
+      c.stroke();
+      c.restore();
+    }
     c.save();
-    c.shadowColor = isOwned ? col.body : 'rgba(15, 23, 42, 0.25)';
-    c.shadowBlur = isOwned ? 22 : 10;
     roundRect(c, -68, -46, 136, 94, 18);
     c.fillStyle = isOwned ? '#fffdf5' : 'rgba(255, 255, 255, 0.85)';
     c.fill();
@@ -649,7 +708,7 @@ window.PBJBoard = (() => {
 
       // Owner's live Polandball character proudly standing beside the house!
       if (window.PBRenderer) {
-        window.PBRenderer.drawBall(c, 34, 4, 15, ownerPlayer.countryId, { mood: 'happy', time: nowSec });
+        window.PBRenderer.drawBall(c, 34, 4, 15, ownerPlayer.countryId, { mood: 'happy', time: nowSec, cached: true });
       }
     }
 
@@ -846,7 +905,7 @@ window.PBJBoard = (() => {
       const rearXs = flipX > 0 ? [-18, -28, -36, -42] : [18, 28, 36, 42];
       const visAllies = (player.allies || []).slice(0, 4);
       for (let i = visAllies.length - 1; i >= 0; i--) {
-        PB.drawBall(c, rearXs[i], i % 2 === 0 ? -14 : -19, 10, visAllies[i].id, { mood: isMoving ? 'happy' : 'normal', time: nowSec + i * 0.7, moving: isMoving });
+        PB.drawBall(c, rearXs[i], i % 2 === 0 ? -14 : -19, 10, visAllies[i].id, { mood: isMoving ? 'happy' : 'normal', time: nowSec + i * 0.7, moving: isMoving, cached: true });
       }
       if ((player.allies || []).length > 4) {
         c.fillStyle = '#facc15'; c.strokeStyle = '#0f172a'; c.lineWidth = 2;
@@ -855,9 +914,9 @@ window.PBJBoard = (() => {
         c.fillText(`+${player.allies.length - 4}`, -40, -25);
       }
       if (player.partner) {
-        PB.drawBall(c, partnerX, -19, 13, player.partner.id, { mood: mood === 'hurt' ? 'hurt' : 'happy', time: nowSec + 0.4, moving: isMoving });
+        PB.drawBall(c, partnerX, -19, 13, player.partner.id, { mood: mood === 'hurt' ? 'hurt' : 'happy', time: nowSec + 0.4, moving: isMoving, cached: true });
       }
-      PB.drawBall(c, driverX, -15, 16, player.countryId, { mood, time: nowSec, moving: isMoving });
+      PB.drawBall(c, driverX, -15, 16, player.countryId, { mood, time: nowSec, moving: isMoving, cached: true });
     }
 
     const tag = vis.compactTag ? `${pIdx + 1}P` : `${pIdx + 1}P ${player.name}`;
@@ -896,7 +955,9 @@ window.PBJBoard = (() => {
     const ang = Math.atan2(toT.y - fromT.y, toT.x - fromT.x);
     if (Math.hypot(toT.x - fromT.x, toT.y - fromT.y) > 4) vis.angle = ang;
 
-    particles.push({ x: fromT.x, y: fromT.y + 8, vx: (Math.random() - 0.5) * 30, vy: -15, life: 0.4, maxLife: 0.4, r: 8, color: 'rgba(255,255,255,0.75)' });
+    if (particles.length < 120) {
+      particles.push({ x: fromT.x, y: fromT.y + 8, vx: (Math.random() - 0.5) * 30, vy: -15, life: 0.4, maxLife: 0.4, r: 8, color: 'rgba(255,255,255,0.75)' });
+    }
 
     if (cam.mode === 'follow') {
       cam.tx = toT.x + data.TABLE_MARGIN_X;
@@ -923,10 +984,13 @@ window.PBJBoard = (() => {
     const nowSec = performance.now() / 1000;
     vis.mood = mood; vis.moodUntil = nowSec + 2.0;
     if (mood === 'hurt') vis.shakeUntil = nowSec + 0.45;
+    if (floatTexts.length >= 16) floatTexts.shift();
     floatTexts.push({ x: vis.x, y: vis.y - 68, vy: -42, text, color, life: 1.5, maxLife: 1.5 });
     if (text.includes('$')) {
       const bc = text.startsWith('-') ? '#fecaca' : '#bbf7d0';
-      for (let i = 0; i < 6; i++) {
+      const billCount = isCompactGpu ? 4 : 6;
+      for (let i = 0; i < billCount; i++) {
+        if (flyingBills.length >= 36) flyingBills.shift();
         flyingBills.push({ x: vis.x, y: vis.y - 25, vx: (Math.random() - 0.5) * 140, vy: -110 - Math.random() * 80, rot: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 6, color: bc, life: 1.1, maxLife: 1.1 });
       }
     }
@@ -935,20 +999,55 @@ window.PBJBoard = (() => {
   function spawnConfetti(playerIdx, count = 24) {
     const vis = carVis[playerIdx] || { x: D().BOARD_W / 2, y: D().BOARD_H / 2 };
     const cols = ['#ef4444', '#facc15', '#22c55e', '#3b82f6', '#ec4899', '#a855f7'];
-    for (let i = 0; i < count; i++) {
+    const n = isCompactGpu ? Math.ceil(count * 0.65) : count;
+    for (let i = 0; i < n; i++) {
+      if (particles.length >= 120) break;
       particles.push({ x: vis.x, y: vis.y - 30, vx: (Math.random() - 0.5) * 260, vy: -160 - Math.random() * 140, life: 1.5 + Math.random() * 0.6, maxLife: 2.1, r: 5 + Math.random() * 5, color: cols[i % cols.length], confetti: true });
     }
   }
 
   function spawnConfettiAt(bx, by, count = 28) {
     const cols = ['#ef4444', '#facc15', '#22c55e', '#3b82f6', '#ec4899', '#a855f7'];
-    for (let i = 0; i < count; i++) {
+    const n = isCompactGpu ? Math.ceil(count * 0.65) : count;
+    for (let i = 0; i < n; i++) {
+      if (particles.length >= 120) break;
       particles.push({ x: bx, y: by - 24, vx: (Math.random() - 0.5) * 240, vy: -150 - Math.random() * 140, life: 1.4 + Math.random() * 0.6, maxLife: 2.0, r: 5 + Math.random() * 5, color: cols[i % cols.length], confetti: true });
     }
   }
 
-  // ==================== 60FPS RENDER LOOP WITH VIEWPORT CHUNK CULLING ====================
+  // ==================== ADAPTIVE RENDER LOOP WITH VIEWPORT CHUNK CULLING ====================
   function loop(now) {
+    if (paused || (typeof document !== 'undefined' && document.hidden)) {
+      rafId = null;
+      return;
+    }
+
+    const rouletteOv = typeof document !== 'undefined' ? document.getElementById('roulette-overlay') : null;
+    if (rouletteOv && !rouletteOv.classList.contains('hidden')) {
+      lastNow = now;
+      rafId = requestAnimationFrame(loop);
+      return;
+    }
+
+    const modalOv = typeof document !== 'undefined' ? document.getElementById('card-modal-overlay') : null;
+    const modalOpen = Boolean(modalOv && !modalOv.classList.contains('hidden'));
+    const isActiveMotion = dragging || activePointers.size > 0 ||
+      particles.length > 0 || flyingBills.length > 0 || floatTexts.length > 0 ||
+      Math.hypot(cam.tx - cam.x, cam.ty - cam.y) > 1.5 ||
+      Math.abs(cam.tzoom - cam.zoom) > 0.0015 ||
+      Object.values(carVis).some((v) => v.animating) ||
+      Boolean(window.PBJRoulette && window.PBJRoulette.isSpinning());
+
+    if (modalOpen && !isActiveMotion && now - lastDrawNow < 66) {
+      rafId = requestAnimationFrame(loop);
+      return;
+    }
+    if (isCompactGpu && !isActiveMotion && now - lastDrawNow < 32) {
+      rafId = requestAnimationFrame(loop);
+      return;
+    }
+    lastDrawNow = now;
+
     const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
     lastNow = now;
     const nowSec = now / 1000;
@@ -960,15 +1059,20 @@ window.PBJBoard = (() => {
       cam.y += (cam.ty - cam.y) * lerp;
       cam.zoom += (cam.tzoom - cam.zoom) * lerp;
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = getDpr();
       const vw = canvas.width / dpr;
       const vh = canvas.height / dpr;
 
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const bgWood = ctx.createLinearGradient(0, 0, vw, vh);
-      bgWood.addColorStop(0, '#6a4126'); bgWood.addColorStop(0.5, '#54321c'); bgWood.addColorStop(1, '#3e2313');
-      ctx.fillStyle = bgWood; ctx.fillRect(0, 0, vw, vh);
+      const sizeKey = `${vw}x${vh}`;
+      if (!cachedWoodBg || cachedWoodSize !== sizeKey) {
+        cachedWoodSize = sizeKey;
+        const bgWood = ctx.createLinearGradient(0, 0, vw, vh);
+        bgWood.addColorStop(0, '#6a4126'); bgWood.addColorStop(0.5, '#54321c'); bgWood.addColorStop(1, '#3e2313');
+        cachedWoodBg = bgWood;
+      }
+      ctx.fillStyle = cachedWoodBg; ctx.fillRect(0, 0, vw, vh);
       for (let py = 0; py < vh; py += 64) {
         ctx.fillStyle = (Math.floor(py / 64) % 2 === 0) ? 'rgba(255,215,170,0.035)' : 'rgba(20,10,4,0.05)';
         ctx.fillRect(0, py, vw, 64);
@@ -988,29 +1092,44 @@ window.PBJBoard = (() => {
 
       for (const ch of staticChunks) {
         if (ch.x + ch.w >= visL && ch.x <= visR && ch.y + ch.h >= visT && ch.y <= visB) {
-          ctx.drawImage(ch.canvas, ch.x, ch.y);
+          ctx.drawImage(ch.canvas, ch.x, ch.y, ch.w, ch.h);
         }
       }
 
       const data = D();
+      const bVisL = visL - data.TABLE_MARGIN_X - 180;
+      const bVisR = visR - data.TABLE_MARGIN_X + 180;
+      const bVisT = visT - data.TABLE_MARGIN_Y - 180;
+      const bVisB = visB - data.TABLE_MARGIN_Y + 180;
+
       ctx.save();
       ctx.translate(data.TABLE_MARGIN_X, data.TABLE_MARGIN_Y);
 
-      // Live embedded 1-10 plastic roulette wheel in Panel 1
+      // Live embedded 1-10 plastic roulette wheel in Panel 1 (viewport-culled)
       if (window.PBJRoulette) {
         const rw = data.ROULETTE_WELL;
-        window.PBJRoulette.drawWheel(ctx, rw.x, rw.y, rw.r, window.PBJRoulette.getAngle(), window.PBJRoulette.getFlapper(), { detailed: true, shadow: true });
+        if (rw.x + rw.r >= bVisL && rw.x - rw.r <= bVisR && rw.y + rw.r >= bVisT && rw.y - rw.r <= bVisB) {
+          window.PBJRoulette.drawWheel(ctx, rw.x, rw.y, rw.r, window.PBJRoulette.getAngle(), window.PBJRoulette.getFlapper(), { detailed: true, shadow: true });
+        }
       }
 
-      // Z-sort scenic 2.5D props + ALL 12 Base Plots + Explorer Cars
+      // Z-sort animated props + visible Base Plots + Explorer Cars (static props are baked into chunks!)
       const drawables = [];
-      for (const m of data.MOUNTAINS) drawables.push({ y: m.y + 8, fn: () => drawMountain(ctx, m, nowSec) });
-      for (const b of data.BUILDINGS) drawables.push({ y: b.y + 14, fn: () => drawBuilding(ctx, b, nowSec) });
-      for (const tr of data.TREES) drawables.push({ y: tr.y + 6, fn: () => drawTree(ctx, tr) });
+      for (const m of data.MOUNTAINS) {
+        if (m.volcano && m.x >= bVisL && m.x <= bVisR && m.y >= bVisT && m.y <= bVisB) {
+          drawables.push({ y: m.y + 8, fn: () => drawMountain(ctx, m, nowSec) });
+        }
+      }
+      for (const b of data.BUILDINGS) {
+        if ((b.type === 'arch' || b.type === 'pioneer_camp') && b.x >= bVisL && b.x <= bVisR && b.y >= bVisT && b.y <= bVisB) {
+          drawables.push({ y: b.y + 14, fn: () => drawBuilding(ctx, b, nowSec) });
+        }
+      }
 
-      // All 12 physical on-map Base / House plots (LIVE ownership flags + Polandballs!)
+      // All 12 physical on-map Base / House plots (viewport-culled, live ownership flags + Polandballs!)
       const owners = lastState?.baseOwners || {};
       for (const base of data.BASES) {
+        if (base.x < bVisL || base.x > bVisR || base.y < bVisT || base.y > bVisB) continue;
         const ownerIdx = owners[base.id];
         const owner = (ownerIdx !== undefined && lastState?.players) ? lastState.players[ownerIdx] : null;
         drawables.push({ y: base.y + 20, fn: () => drawBasePlot(ctx, base, owner, nowSec) });
@@ -1029,7 +1148,9 @@ window.PBJBoard = (() => {
             const vis = carVis[idx];
             const ox = idxs.length > 1 ? ((gi % 2 === 0 ? -1 : 1) * 30) : 0;
             const oy = idxs.length > 1 ? (gi < 2 ? -22 : 22) : 0;
-            const shifted = { ...vis, x: vis.x + ox, y: vis.y + oy, compactTag: idxs.length > 1 };
+            const sx = vis.x + ox, sy = vis.y + oy;
+            if (sx < bVisL || sx > bVisR || sy < bVisT || sy > bVisB) return;
+            const shifted = { ...vis, x: sx, y: sy, compactTag: idxs.length > 1 };
             const isActive = lastState.turnIdx === idx && lastState.phase !== 'settlement';
             drawables.push({ y: shifted.y + 34 + (isActive ? 2 : 0), fn: () => drawExplorerCar(ctx, lastState.players[idx], idx, shifted, isActive, nowSec) });
           });
@@ -1039,10 +1160,11 @@ window.PBJBoard = (() => {
       drawables.sort((a, b) => a.y - b.y);
       for (const d of drawables) d.fn();
 
-      // Gentle drifting clouds
+      // Gentle drifting clouds (culled when offscreen)
       for (const cl of clouds) {
         cl.x += cl.speed * dt;
         if (cl.x > data.BOARD_W + 220) cl.x = -220;
+        if (cl.x < bVisL || cl.x > bVisR || cl.y < bVisT || cl.y > bVisB) continue;
         ctx.save(); ctx.translate(cl.x, cl.y); ctx.scale(cl.s, cl.s);
         ctx.fillStyle = 'rgba(255,255,255,0.22)';
         ctx.beginPath(); ctx.arc(-22, 0, 22, 0, Math.PI * 2); ctx.arc(0, -10, 28, 0, Math.PI * 2); ctx.arc(26, 2, 20, 0, Math.PI * 2); ctx.fill();
@@ -1101,5 +1223,5 @@ window.PBJBoard = (() => {
     c.closePath();
   }
 
-  return { init, resize, syncState, animateCarHop, spawnPopup, spawnConfetti, spawnConfettiAt, fitOverview, focusPlayer, focusBase, focusPoint, zoomBy, getCamMode: () => cam.mode };
+  return { init, resize, syncState, animateCarHop, spawnPopup, spawnConfetti, spawnConfettiAt, fitOverview, focusPlayer, focusBase, focusPoint, zoomBy, setPaused, getCamMode: () => cam.mode };
 })();

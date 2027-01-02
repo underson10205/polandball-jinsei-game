@@ -310,6 +310,16 @@ window.PBJData = (() => {
     { title: '投資先がまさかのペンギン島！', text: '可愛かったけど収益はゼロだった…。', delta: -40000 }
   ];
 
+  // Stock crash events (causes losses proportional to total shares held!)
+  const STOCK_CRASH_EVENTS = [
+    { title: '世界市場が急落！ブラックマンデー到来！', text: '各国の株価が一斉に急落！保有している株券1株ごとに損失が発生！', perShare: 20000 },
+    { title: 'バブル崩壊ショック！', text: '過熱していた証券市場が急ブレーキ！株主全員に赤字が直撃！', perShare: 25000 },
+    { title: '急激な金利引き上げで株価暴落！', text: '投資家が一斉に売り注文！保有株数に応じて評価損が発生！', perShare: 15000 },
+    { title: '半導体サプライ網ストップで株価急落！', text: '世界各国のテック株が軒並み大幅安！株主は痛い出費に…', perShare: 20000 },
+    { title: 'SNSのデマ拡散でフラッシュ・クラッシュ！', text: '市場が大パニック！株を持っているプレイヤーに赤字が発生！', perShare: 15000 },
+    { title: '世界同時リセッション懸念で株価急落！', text: '大型ファンドの換金売りが連鎖！保有株1株あたり大打撃！', perShare: 25000 }
+  ];
+
   // Frontier recovery events for players routed to 開拓地 after Day of Reckoning
   const PIONEER_EVENTS = [
     { title: '開拓地で薪割りバイト！', text: 'ポーランドボール仲間と汗をかいて日当ゲット！', delta: 15000 },
@@ -393,11 +403,12 @@ window.PBJData = (() => {
     stop_policy_change: { label: 'STOP', sublabel: '昇格or変更' },
     stop_split2: { label: 'STOP', sublabel: '第2の3分岐' },
     stop_split3: { label: 'STOP', sublabel: '第3の3分岐' },
-    stop_reckoning: { label: 'STOP', sublabel: '決算日$25K' },
+    stop_reckoning: { label: 'STOP', sublabel: '決算日' },
     pioneer_event: { label: '開拓地', sublabel: '再起イベント' },
-    goal_pioneer: { label: '開拓地', sublabel: 'バイト完済ゴール' },
+    goal_pioneer: { label: '開拓地', sublabel: '開拓地ゴール' },
     policy_boom: { label: '路線変更', sublabel: '施策ブーム!' },
-    policy_swap: { label: '施策交換', sublabel: '相手とトレード' }
+    policy_swap: { label: '施策交換', sublabel: '相手とトレード' },
+    stock_crash: { label: '株価急落', sublabel: '保有株赤字!' }
   };
 
   const rawTiles = [];
@@ -478,7 +489,7 @@ window.PBJData = (() => {
       'good', 'payday', 'happening', 'good',
       { id: 'stop_partner', type: 'stop_partner', label: 'STOP', sublabel: '相棒と出会う' },
       'good', 'ally', 'payday', 'happening', 'stock_shop', 'treasure', 'policy_boom', 'policy_upgrade',
-      'payday', 'happening', 'good', 'ally',
+      'payday', 'stock_crash', 'good', 'ally',
       { id: 'stop_house_1', type: 'stop_house', label: 'STOP', sublabel: '第1不動産' },
       'good', 'payday', 'happening', 'roulette_gamble', 'policy_swap', 'stock_div_2x', 'ally', 'treasure',
       'happening', 'payday', 'policy_upgrade', 'good', 'house_shop', 'good', 'payday'
@@ -499,7 +510,7 @@ window.PBJData = (() => {
     [
       'good', 'payday', 'ally', 'happening', 'good', 'payday', 'house_shop', 'good', 'policy_upgrade',
       'ally', 'happening', 'payday', 'policy_boom', 'stock_shop', 'ally', 'treasure', 'good', 'payday',
-      'happening', 'policy_upgrade', 'good'
+      'stock_crash', 'policy_upgrade', 'good'
     ],
     'p3', 'merge_2'
   );
@@ -510,7 +521,7 @@ window.PBJData = (() => {
     [
       'stock_shop', 'stock_div_2x', 'roulette_gamble', 'high_risk', 'payday', 'good', 'stock_shop',
       'high_risk', 'roulette_gamble', 'stock_div_2x', 'payday', 'happening', 'house_shop',
-      'high_risk', 'roulette_gamble', 'policy_swap', 'payday', 'stock_div_2x', 'high_risk', 'treasure'
+      'stock_crash', 'roulette_gamble', 'policy_swap', 'payday', 'stock_div_2x', 'high_risk', 'treasure'
     ],
     'p3', 'merge_2'
   );
@@ -535,7 +546,7 @@ window.PBJData = (() => {
       { id: 'stop_policy_change_1', type: 'stop_policy_change', label: 'STOP', sublabel: '昇格or転換' },
       'good', 'payday', 'happening', 'roulette_gamble', 'ally_double', 'good',
       { id: 'stop_house_2', type: 'stop_house', label: 'STOP', sublabel: '第2不動産' },
-      'payday', 'treasure', 'happening', 'stock_div_2x', 'policy_boom', 'policy_upgrade',
+      'payday', 'treasure', 'stock_crash', 'stock_div_2x', 'policy_boom', 'policy_upgrade',
       'payday', 'ally', 'happening', 'high_risk', 'treasure', 'policy_swap', 'payday', 'house_shop', 'good'
     ],
     'p4', 'split_3'
@@ -552,7 +563,7 @@ window.PBJData = (() => {
   addChain('r3a',
     [[3560, 215], [1995, 200], [1995, 590]],
     [
-      'good', 'payday', 'treasure', 'high_risk', 'policy_upgrade', 'good', 'payday', 'happening',
+      'good', 'payday', 'treasure', 'high_risk', 'policy_upgrade', 'good', 'payday', 'stock_crash',
       'treasure', 'stock_div_2x', 'policy_boom', 'ally', 'payday', 'high_risk', 'policy_swap', 'treasure',
       'policy_upgrade', 'payday', 'good', 'house_shop'
     ],
@@ -575,7 +586,7 @@ window.PBJData = (() => {
     [
       'roulette_gamble', 'high_risk', 'stock_div_2x', 'payday', 'happening', 'roulette_gamble',
       'treasure', 'good', 'stock_shop', 'high_risk', 'payday', 'roulette_gamble',
-      'stock_div_2x', 'happening', 'treasure', 'high_risk', 'payday', 'policy_swap', 'ally', 'roulette_gamble', 'good', 'payday'
+      'stock_div_2x', 'stock_crash', 'treasure', 'high_risk', 'payday', 'policy_swap', 'ally', 'roulette_gamble', 'good', 'payday'
     ],
     'p5', 'merge_3'
   );
@@ -587,7 +598,7 @@ window.PBJData = (() => {
       { id: 'merge_3', type: 'good', label: 'AREA 6へ', sublabel: '黄金街道' },
       'good', 'payday', 'happening', 'treasure', 'ally', 'stock_div_2x',
       { id: 'stop_house_3', type: 'stop_house', label: 'STOP', sublabel: '最終不動産' },
-      'good', 'payday', 'roulette_gamble', 'happening', 'policy_upgrade', 'ally_double', 'treasure',
+      'good', 'payday', 'roulette_gamble', 'stock_crash', 'policy_upgrade', 'ally_double', 'treasure',
       'payday', 'high_risk', 'policy_boom', 'stock_div_2x',
       { id: 'stop_policy_change_2', type: 'stop_policy_change', label: 'STOP', sublabel: '最終転換所' },
       'good', 'payday', 'happening', 'treasure', 'roulette_gamble', 'ally', 'policy_swap'
@@ -621,7 +632,7 @@ window.PBJData = (() => {
   );
 
   rawTiles.push({
-    id: 'goal_pioneer', x: 555, y: 555, type: 'goal_pioneer', label: '開拓地', sublabel: 'バイト完済ゴール',
+    id: 'goal_pioneer', x: 555, y: 555, type: 'goal_pioneer', label: '開拓地', sublabel: '開拓地ゴール',
     region: 'p6', next: []
   });
 
@@ -721,7 +732,7 @@ window.PBJData = (() => {
     BOARD_W, BOARD_H, TABLE_MARGIN_X, TABLE_MARGIN_Y, ROULETTE_WELL,
     PANELS, CONNECTORS,
     CAR_COLORS, PLAYABLE_COUNTRIES, POLICIES, PARTNERS, ALLIES, BASES, STOCKS, TREASURES,
-    GOOD_EVENTS, HAPPENING_EVENTS, HIGH_RISK_EVENTS, PIONEER_EVENTS, POLICY_BOOM_FLAVORS,
+    GOOD_EVENTS, HAPPENING_EVENTS, HIGH_RISK_EVENTS, STOCK_CRASH_EVENTS, PIONEER_EVENTS, POLICY_BOOM_FLAVORS,
     START_BRANCH_OPTIONS, MID_BRANCH_OPTIONS, LATE_BRANCH_OPTIONS,
     TILES, TILE_LIST,
     RIVERS, LAKES, MOUNTAINS, BUILDINGS, TREES,
@@ -730,6 +741,7 @@ window.PBJData = (() => {
     NOTE_VALUE: 20000,
     NOTE_REPAY: 25000,
     NOTE_REPAY_RECKONING: 25000,
+    NOTE_INTEREST: 2500,
     PIONEER_WORK_RATE: 10000,
     PIONEER_FINISH_BONUS: 20000,
     AWARD_PRIZES: {
